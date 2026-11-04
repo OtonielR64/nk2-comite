@@ -693,7 +693,7 @@ async function cargarTodo() {
       apiFetch('getHabitantes')
     ]);
     datosIng = (ing || []).slice().sort((a,b) => Number(b[0]) - Number(a[0]));
-    datosSal = (sal || []).slice().sort((a,b) => Number(String(b[0]).replace('NK-','')) - Number(String(a[0]).replace('NK-','')));
+    datosSal = (sal || []).slice().sort((a,b) => String(b[1]).localeCompare(String(a[1])));
     dupIng = detectarDups(datosIng);
     dupSal = detectarDups(datosSal);
     poblarFiltroInterior(hab || []);
