@@ -1272,7 +1272,8 @@ async function iGuardar() {
   const v = parseFloat(document.getElementById('i-vehiculo').value)||0;
   const adDis = document.getElementById('i-admon').disabled;
   const veDis = document.getElementById('i-vehiculo').disabled;
-  if((!adDis&&a<=0)&&(!veDis&&v<=0)){ markErr('i-admon','Al menos un valor mayor a cero'); errores.push('Valor Admón / Vehículo'); }
+  if(!adDis && a<=0){ markErr('i-admon','Debe ser mayor a $ 0'); errores.push('Valor Admón'); }
+  if(!veDis && v<=0){ markErr('i-vehiculo','Debe ser mayor a $ 0'); errores.push('Valor Vehículo'); }
 
   const c = parseInt(document.getElementById('i-cantidad').value)||0;
   if(c<1){ markErr('i-cantidad','Mínimo 1'); errores.push('Cantidad de meses'); }
