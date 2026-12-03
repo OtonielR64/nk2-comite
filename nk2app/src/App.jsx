@@ -10,6 +10,7 @@ import Morosos from './pages/Morosos'
 import InformeMensual from './pages/InformeMensual'
 import ReporteFiltro from './pages/ReporteFiltro'
 import MiCuenta from './pages/MiCuenta'
+import Personal from './pages/Personal'
 import ProtectedRoute from './components/ProtectedRoute'
 import AppLayout from './components/AppLayout'
 
@@ -46,6 +47,9 @@ export default function App() {
           } />
           <Route path="/abonos" element={
             <LayoutRoute adminOnly><Abonos /></LayoutRoute>
+          } />
+          <Route path="/personal" element={
+            <LayoutRoute adminOnly><Personal /></LayoutRoute>
           } />
           <Route path="/morosos" element={
             <LayoutRoute><Morosos /></LayoutRoute>

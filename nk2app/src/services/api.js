@@ -37,6 +37,9 @@ export const api = {
 
   // Personal
   getPersonal:     ()     => get('/personal'),
+  savePersonal:    (p)    => post('/personal', p),
+  updatePersonal:  (p)    => put('/personal', p),
+  deletePersonal:  (p)    => del('/personal', p),
 
   // Ingresos
   getIngresos:     ()     => get('/ingresos'),

@@ -103,7 +103,10 @@ try {
         $uri === '/habitantes/data' && $method === 'GET'  => route_residente_data(),
 
         // Personal
-        $uri === '/personal'    && $method === 'GET' => route_get_personal(),
+        $uri === '/personal'    && $method === 'GET'    => route_get_personal(),
+        $uri === '/personal'    && $method === 'POST'   => route_save_personal(),
+        $uri === '/personal'    && $method === 'PUT'    => route_update_personal(),
+        $uri === '/personal'    && $method === 'DELETE' => route_delete_personal(),
 
         // Ingresos
         $uri === '/ingresos'    && $method === 'GET'    => route_get_ingresos(),
@@ -287,6 +290,41 @@ function route_residente_data() {
 function route_get_personal() {
     auth_required();
     json_ok(db()->query('SELECT id, nombre, cargo FROM personal ORDER BY id')->fetchAll());
+}
+
+function route_save_personal() {
+    admin_required();
+    $b      = body();
+    $nombre = trim($b['nombre'] ?? '');
+    $cargo  = trim($b['cargo']  ?? '');
+    if (!$nombre || !$cargo) json_error('Nombre y cargo son requeridos');
+    db()->prepare('INSERT INTO personal (nombre, cargo) VALUES (?, ?)')->execute([$nombre, $cargo]);
+    $id = db()->lastInsertId();
+    json_ok(['id' => (int)$id, 'nombre' => $nombre, 'cargo' => $cargo]);
+}
+
+function route_update_personal() {
+    admin_required();
+    $b      = body();
+    $id     = (int)($b['id']     ?? 0);
+    $nombre = trim($b['nombre']  ?? '');
+    $cargo  = trim($b['cargo']   ?? '');
+    if (!$id || !$nombre || !$cargo) json_error('id, nombre y cargo son requeridos');
+    $stmt = db()->prepare('UPDATE personal SET nombre=?, cargo=? WHERE id=?');
+    $stmt->execute([$nombre, $cargo, $id]);
+    if ($stmt->rowCount() === 0) json_error('Registro no encontrado');
+    json_ok(['id' => $id, 'nombre' => $nombre, 'cargo' => $cargo]);
+}
+
+function route_delete_personal() {
+    admin_required();
+    $b  = body();
+    $id = (int)($b['id'] ?? 0);
+    if (!$id) json_error('id requerido');
+    $stmt = db()->prepare('DELETE FROM personal WHERE id=?');
+    $stmt->execute([$id]);
+    if ($stmt->rowCount() === 0) json_error('Registro no encontrado');
+    json_ok(['mensaje' => 'Administrador eliminado']);
 }
 
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•

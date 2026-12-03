@@ -14,6 +14,7 @@ const NAV = [
   { to: '/informe',      label: '📊 Informe detallado', color: '#2c3e7a', adminOnly: false },
   { to: '/morosos',      label: '⚠ Mora',              color: '#7a1a1a', adminOnly: false },
   { to: '/abonos',       label: '💲 Abonos',            color: '#854f0b', adminOnly: true  },
+  { to: '/personal',    label: '👤 Personal',          color: '#5a3a7a', adminOnly: true  },
   { to: '/informe-mensual', label: '📄 Informe general', color: '#2c5f8a', adminOnly: false },
   { to: '/reporte',      label: '📋 Rep. fechas',       color: '#5b3a8a', adminOnly: false },
 ]
