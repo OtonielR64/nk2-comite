@@ -46,7 +46,7 @@ jobs:
           date_default_timezone_set(APP_TZ);
           PHPEOF
 
-      - name: Deploy frontend (dist/) to public_html/
+      - name: Deploy frontend root files (index.html, .htaccess, assets)
         uses: SamKirkland/FTP-Deploy-Action@v4.3.4
         with:
           server: ${{ secrets.FTP_HOST }}
@@ -54,11 +54,22 @@ jobs:
           password: ${{ secrets.FTP_PASS }}
           local-dir: nk2app/dist/
           server-dir: /
-          state-name: .ftp-deploy-sync-state-v2.json
+          state-name: .ftp-deploy-sync-state-v3.json
           exclude: |
             **/.git*
             **/.git*/**
             **/node_modules/**
+            activos/**
+
+      - name: Deploy activos/ JS+CSS bundle (clean slate)
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.4
+        with:
+          server: ${{ secrets.FTP_HOST }}
+          username: ${{ secrets.FTP_USER }}
+          password: ${{ secrets.FTP_PASS }}
+          local-dir: nk2app/dist/activos/
+          server-dir: /activos/
+          dangerous-clean-slate: true
 
       - name: Deploy PHP backend to public_html/api/
         uses: SamKirkland/FTP-Deploy-Action@v4.3.4
