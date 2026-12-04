@@ -53,8 +53,8 @@ jobs:
           username: ${{ secrets.FTP_USER }}
           password: ${{ secrets.FTP_PASS }}
           local-dir: nk2app/dist/
-          server-dir: /
-          state-name: .ftp-deploy-sync-state-v3.json
+          server-dir: /public_html/
+          state-name: .ftp-deploy-sync-state-v4.json
           exclude: |
             **/.git*
             **/.git*/**
@@ -68,7 +68,7 @@ jobs:
           username: ${{ secrets.FTP_USER }}
           password: ${{ secrets.FTP_PASS }}
           local-dir: nk2app/dist/activos/
-          server-dir: /activos/
+          server-dir: /public_html/activos/
           dangerous-clean-slate: true
 
       - name: Deploy PHP backend to public_html/api/
@@ -78,6 +78,6 @@ jobs:
           username: ${{ secrets.FTP_USER }}
           password: ${{ secrets.FTP_PASS }}
           local-dir: backend/api/
-          server-dir: /api/
+          server-dir: /public_html/api/
           exclude: |
             **/.git*
