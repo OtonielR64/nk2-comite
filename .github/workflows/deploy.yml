@@ -54,6 +54,7 @@ jobs:
           password: ${{ secrets.FTP_PASS }}
           local-dir: nk2app/dist/
           server-dir: /
+          state-name: .ftp-deploy-sync-state-v2.json
           exclude: |
             **/.git*
             **/.git*/**
