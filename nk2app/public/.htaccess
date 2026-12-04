@@ -1,6 +1,11 @@
 Options -Indexes
 DirectoryIndex index.html
 
+# Deshabilitar LiteSpeed Page Cache para todo el sitio
+<IfModule LiteSpeed>
+  CacheDisable public /
+</IfModule>
+
 # MIME types explícitos
 AddType application/javascript .js
 AddType text/css .css
