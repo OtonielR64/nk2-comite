@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script>if(localStorage.getItem('nk2_role')!=='admin')location.replace('login.html?next='+encodeURIComponent(location.href));</script>
+<title>Administradores — NK2</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@300;400;500;600&display=swap');
+
+  :root {
+    --ing:        #1a5c2a;
+    --ing-light:  #e8f5ec;
+    --bg:         #323030;
+    --card:       #e0e0e0;
+    --border:     #dddbd6;
+    --text:       #1a1a18;
+    --muted:      #6b6b66;
+    --err:        #c0392b;
+    --err-bg:     #fdf3f2;
+    --amber:      #854f0b;
+    --radius:     6px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'IBM Plex Sans', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+  }
+
+  /* ── HEADER ── */
+  .site-header {
+    background: var(--text);
+    color: #fff;
+    padding: 14px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .site-header img { height: 38px; width: auto; object-fit: contain; border-radius: 3px; flex-shrink: 0; }
+  .site-header h1 { font-size: 13px; font-weight: 500; letter-spacing: 1.5px; text-transform: uppercase; font-family: 'IBM Plex Mono', monospace; }
+  .btn-back {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 7px 14px; background: #3a3a3a; color: #fff;
+    border: none; border-radius: var(--radius); font-size: 12px;
+    font-weight: 500; cursor: pointer; font-family: 'IBM Plex Sans', sans-serif;
+    text-decoration: none; transition: opacity .15s;
+  }
+  .btn-back:hover { opacity: .8; }
+
+  /* ── LAYOUT ── */
+  .container { max-width: 760px; margin: 0 auto; padding: 24px 16px; display: flex; flex-direction: column; gap: 20px; }
+
+  /* ── CARD ── */
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+  .card-header {
+    padding: 12px 18px; font-size: 11px; font-weight: 600;
+    letter-spacing: 1.5px; text-transform: uppercase;
+    font-family: 'IBM Plex Mono', monospace;
+    background: var(--ing); color: #fff;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .card-body { padding: 18px; }
+
+  /* ── FORM ── */
+  .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px; }
+  .field { display: flex; flex-direction: column; }
+  label {
+    font-size: 11px; font-weight: 600; letter-spacing: .8px;
+    text-transform: uppercase; color: var(--muted); margin-bottom: 5px;
+    font-family: 'IBM Plex Mono', monospace;
+  }
+  input[type="text"] {
+    width: 100%; padding: 9px 11px; font-size: 13px;
+    border: 1px solid var(--border); border-radius: var(--radius);
+    background: #fff; color: var(--text);
+    font-family: 'IBM Plex Sans', sans-serif;
+    transition: border-color .15s; outline: none;
+  }
+  input:focus { border-color: #888; }
+  input.err  { border-color: var(--err); background: var(--err-bg); }
+  .err-msg   { font-size: 11px; color: var(--err); margin-top: 4px; min-height: 14px; }
+
+  /* ── MODO BADGE ── */
+  .modo-badge {
+    font-size: 11px; font-weight: 600; letter-spacing: .8px;
+    padding: 3px 10px; border-radius: 20px; font-family: 'IBM Plex Mono', monospace;
+    background: rgba(255,255,255,.18); color: #fff;
+  }
+  .modo-badge.mod { background: #e8ab2e; color: #3a2400; }
+
+  /* ── BUTTONS ── */
+  .btns { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-top: 4px; }
+  .btn {
+    padding: 10px 14px; font-size: 13px; font-weight: 500;
+    border-radius: var(--radius); border: 1px solid var(--border);
+    cursor: pointer; font-family: 'IBM Plex Sans', sans-serif;
+    transition: opacity .15s; display: flex; align-items: center;
+    justify-content: center; gap: 6px;
+  }
+  .btn:hover  { opacity: .85; }
+  .btn:active { opacity: .7; transform: scale(.98); }
+  .btn-ing    { background: var(--ing); color: #fff; border-color: var(--ing); }
+  .btn-del    { background: #7a1a1a; color: #fff; border-color: #7a1a1a; }
+  .btn-sec    { background: #fff; color: var(--text); }
+  .btn.loading .btn-txt { display: none; }
+  .btn.loading .spinner { display: inline-block; }
+  .spinner {
+    display: none; width: 15px; height: 15px;
+    border: 2px solid rgba(255,255,255,.4); border-top-color: #fff;
+    border-radius: 50%; animation: spin .6s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ── MENSAJES ── */
+  .banner {
+    display: none; border-radius: var(--radius);
+    padding: 11px 15px; margin-bottom: 14px; font-size: 13px; font-weight: 500;
+  }
+  .banner.show   { display: block; }
+  .banner.ok     { background: var(--ing-light); border: 1px solid #a8d5b5; color: var(--ing); }
+  .banner.error  { background: var(--err-bg);    border: 1px solid #f5c6c6; color: var(--err); }
+
+  /* ── TABLA ── */
+  .tbl-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  thead th {
+    padding: 9px 12px; text-align: left; font-size: 11px; font-weight: 600;
+    letter-spacing: .8px; text-transform: uppercase; color: var(--muted);
+    font-family: 'IBM Plex Mono', monospace; border-bottom: 2px solid var(--border);
+    white-space: nowrap;
+  }
+  tbody tr { border-bottom: 1px solid #f0ede8; transition: background .1s; }
+  tbody tr:hover { background: #fafaf8; }
+  tbody tr.selected { background: var(--ing-light); }
+  tbody td { padding: 9px 12px; vertical-align: middle; }
+  td.id-col { font-family: 'IBM Plex Mono', monospace; font-weight: 500; width: 60px; color: var(--muted); }
+  td.acciones { width: 110px; text-align: right; }
+  .btn-tbl {
+    padding: 4px 10px; font-size: 11px; font-weight: 500; border-radius: 4px;
+    border: 1px solid; cursor: pointer; font-family: 'IBM Plex Sans', sans-serif;
+    transition: opacity .15s; margin-left: 4px;
+  }
+  .btn-tbl:hover { opacity: .75; }
+  .btn-edit    { background: #e8f0fb; color: #1a3a7a; border-color: #b0c8f0; }
+  .btn-row-del { background: var(--err-bg); color: var(--err); border-color: #f5c6c6; }
+
+  .empty-row td { text-align: center; color: var(--muted); padding: 28px; font-style: italic; }
+  .count-badge { font-size: 12px; font-family: 'IBM Plex Mono', monospace; opacity: .75; }
+
+  /* ── MODAL CONFIRMACIÓN ── */
+  .modal-overlay {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0,0,0,.45); z-index: 999;
+    align-items: center; justify-content: center;
+  }
+  .modal-overlay.show { display: flex; }
+  .modal-box {
+    background: #fff; border-radius: 10px; padding: 28px 24px 20px;
+    width: min(360px, 92vw); box-shadow: 0 8px 32px rgba(0,0,0,.22);
+    text-align: center; font-family: 'IBM Plex Sans', sans-serif;
+  }
+  .modal-icon  { font-size: 36px; margin-bottom: 10px; }
+  .modal-title { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+  .modal-sub   { font-size: 13px; color: var(--muted); margin-bottom: 20px; line-height: 1.5; }
+  .modal-btns  { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .modal-btns .btn { margin: 0; }
+
+  @media (max-width: 560px) {
+    .row-2 { grid-template-columns: 1fr; }
+    .btns  { grid-template-columns: 1fr 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ═══ HEADER ═══ -->
+<div class="site-header">
+  <img src="logo.png" alt="Logo NK2" onerror="this.style.display='none'">
+  <h1>Comité Ornato y Seguridad · NK2 — Administradores</h1>
+  <a href="index.html" class="btn-back">← Volver</a>
+</div>
+
+<div class="container">
+
+  <!-- ═══ FORMULARIO AGREGAR / MODIFICAR ═══ -->
+  <div class="card">
+    <div class="card-header">
+      <span>Gestión de Administradores</span>
+      <span class="modo-badge" id="modo-badge">AGREGAR</span>
+    </div>
+    <div class="card-body">
+
+      <div class="banner ok"    id="banner-ok"></div>
+      <div class="banner error" id="banner-err"></div>
+
+      <div class="row-2">
+        <div class="field">
+          <label>Nombre *</label>
+          <input type="text" id="f-nombre" placeholder="Nombre completo" maxlength="80"
+                 oninput="clearErr('f-nombre','e-nombre')">
+          <span class="err-msg" id="e-nombre"></span>
+        </div>
+        <div class="field">
+          <label>Cargo</label>
+          <input type="text" id="f-cargo" placeholder="Ej: Administrador, Tesorero..." maxlength="60">
+        </div>
+      </div>
+
+      <div class="btns">
+        <button class="btn btn-ing" id="btn-guardar" onclick="guardar()">
+          <span class="btn-txt" id="btn-guardar-txt">➕ Agregar</span>
+          <span class="spinner"></span>
+        </button>
+        <button class="btn btn-sec" onclick="limpiar()">↺ Limpiar</button>
+        <button class="btn btn-del" id="btn-eliminar" onclick="pedirConfirmacion()" disabled>
+          🗑 Eliminar
+        </button>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ═══ LISTA DE ADMINISTRADORES ═══ -->
+  <div class="card">
+    <div class="card-header">
+      <span>Lista de Administradores</span>
+      <span class="count-badge" id="count-badge">—</span>
+    </div>
+    <div class="card-body" style="padding:0">
+      <div class="tbl-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:60px">ID</th>
+              <th>Nombre</th>
+              <th>Cargo</th>
+              <th style="width:110px;text-align:right">Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="tbody">
+            <tr class="empty-row"><td colspan="4">Cargando administradores...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /container -->
+
+<!-- ═══ MODAL CONFIRMACIÓN ELIMINACIÓN ═══ -->
+<div class="modal-overlay" id="modal-del">
+  <div class="modal-box">
+    <div class="modal-icon">⚠️</div>
+    <div class="modal-title">¿Eliminar administrador?</div>
+    <div class="modal-sub" id="modal-del-sub">Esta acción no se puede deshacer.</div>
+    <div class="modal-btns">
+      <button class="btn btn-del" onclick="confirmarEliminar()">Sí, eliminar</button>
+      <button class="btn btn-sec" onclick="cerrarModal()">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const API_URL = localStorage.getItem('nk2_api_url') ||
+  'https://script.google.com/macros/s/AKfycbzeTj0ueflFwujTWR_3nn0kdHNAtu60M7gORXRobGMFf1qGWxpMfd5a6sQ9VSghjeYl/exec';
+
+async function apiFetch(action, params = {}, { retries = 2, timeout = 35000 } = {}) {
+  const qs = new URLSearchParams({ action, token: localStorage.getItem('nk2_api_token') || '', ...params });
+  for (let intento = 0; intento <= retries; intento++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeout);
+    try {
+      const r = await fetch(API_URL + '?' + qs, { signal: ctrl.signal });
+      clearTimeout(timer);
+      return await r.json();
+    } catch (e) {
+      clearTimeout(timer);
+      if (intento === retries) throw e;
+      await new Promise(ok => setTimeout(ok, 2000));
+    }
+  }
+}
+
+// ════════════ ESTADO ════════════
+let personal    = [];
+let modoEdicion = false;
+let idEditando  = null;
+let idPendDel   = null;
+
+// ════════════ CARGA INICIAL ════════════
+async function cargar() {
+  try {
+    const data = await apiFetch('getPersonal');
+    personal = Array.isArray(data) ? data : [];
+    renderTabla();
+  } catch(e) {
+    mostrarBanner('err', '⚠ Error de conexión al cargar los administradores.');
+  }
+}
+
+cargar();
+
+// ════════════ RENDER TABLA ════════════
+function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/'/g,"&#39;").replace(/"/g,'&quot;'); }
+
+function renderTabla() {
+  const tbody = document.getElementById('tbody');
+  document.getElementById('count-badge').textContent =
+    personal.length + ' administrador' + (personal.length !== 1 ? 'es' : '');
+
+  if (!personal.length) {
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="4">No hay administradores registrados</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = personal.map(p => `
+    <tr id="row-${p.id}">
+      <td class="id-col">${p.id}</td>
+      <td>${escHtml(p.nombre)}</td>
+      <td style="color:var(--muted)">${escHtml(p.cargo || '—')}</td>
+      <td class="acciones">
+        <button class="btn-tbl btn-edit"    onclick="cargarEnForm(${p.id},'${escHtml(p.nombre)}','${escHtml(p.cargo||'')}')">✏ Editar</button>
+        <button class="btn-tbl btn-row-del" onclick="pedirConfirmacionDirecta(${p.id},'${escHtml(p.nombre)}')">🗑</button>
+      </td>
+    </tr>`).join('');
+}
+
+// ════════════ FORMULARIO ════════════
+function cargarEnForm(id, nombre, cargo) {
+  document.getElementById('f-nombre').value = nombre;
+  document.getElementById('f-cargo').value  = cargo;
+  idEditando  = id;
+  modoEdicion = true;
+
+  document.getElementById('btn-guardar-txt').textContent = '💾 Guardar cambios';
+  document.getElementById('modo-badge').textContent      = 'MODIFICAR';
+  document.getElementById('modo-badge').classList.add('mod');
+  document.getElementById('btn-eliminar').disabled = false;
+
+  limpiarErrores();
+  ocultarBanners();
+  document.getElementById('f-nombre').focus();
+
+  document.querySelectorAll('#tbody tr').forEach(tr => tr.classList.remove('selected'));
+  const row = document.getElementById('row-' + id);
+  if (row) { row.classList.add('selected'); row.scrollIntoView({ block: 'nearest' }); }
+}
+
+function limpiar() {
+  document.getElementById('f-nombre').value = '';
+  document.getElementById('f-cargo').value  = '';
+  idEditando  = null;
+  modoEdicion = false;
+
+  document.getElementById('btn-guardar-txt').textContent = '➕ Agregar';
+  document.getElementById('modo-badge').textContent      = 'AGREGAR';
+  document.getElementById('modo-badge').classList.remove('mod');
+  document.getElementById('btn-eliminar').disabled = true;
+
+  limpiarErrores();
+  ocultarBanners();
+  document.querySelectorAll('#tbody tr').forEach(tr => tr.classList.remove('selected'));
+  document.getElementById('f-nombre').focus();
+}
+
+// ════════════ GUARDAR ════════════
+async function guardar() {
+  const nombre = document.getElementById('f-nombre').value.trim();
+  const cargo  = document.getElementById('f-cargo').value.trim();
+
+  if (!nombre) {
+    document.getElementById('f-nombre').classList.add('err');
+    document.getElementById('e-nombre').textContent = 'El nombre es requerido.';
+    document.getElementById('f-nombre').focus();
+    return;
+  }
+
+  const btn = document.getElementById('btn-guardar');
+  btn.classList.add('loading');
+  btn.disabled = true;
+  ocultarBanners();
+
+  try {
+    let res;
+    if (modoEdicion) {
+      res = await apiFetch('updatePersonal', { id: idEditando, nombre, cargo });
+    } else {
+      res = await apiFetch('savePersonal', { nombre, cargo });
+    }
+
+    if (res && res.ok) {
+      mostrarBanner('ok', res.mensaje || 'Guardado correctamente.');
+      await cargar();
+      limpiar();
+    } else {
+      mostrarBanner('err', '⚠ ' + (res && res.error ? res.error : 'Error al guardar. Intenta de nuevo.'));
+    }
+  } catch(e) {
+    mostrarBanner('err', '⚠ Error de conexión. Intenta de nuevo.');
+  }
+
+  btn.classList.remove('loading');
+  btn.disabled = false;
+}
+
+// ════════════ ELIMINAR ════════════
+function pedirConfirmacion() {
+  if (!modoEdicion || !idEditando) return;
+  const p = personal.find(x => x.id == idEditando);
+  mostrarModalDel(idEditando, p ? p.nombre : 'ID ' + idEditando);
+}
+
+function pedirConfirmacionDirecta(id, nombre) {
+  mostrarModalDel(id, nombre);
+}
+
+function mostrarModalDel(id, nombre) {
+  idPendDel = id;
+  document.getElementById('modal-del-sub').textContent =
+    '¿Eliminar a "' + nombre + '"? Esta acción no se puede deshacer.';
+  document.getElementById('modal-del').classList.add('show');
+}
+
+function cerrarModal() {
+  document.getElementById('modal-del').classList.remove('show');
+  idPendDel = null;
+}
+
+async function confirmarEliminar() {
+  cerrarModal();
+  if (!idPendDel) return;
+
+  ocultarBanners();
+  try {
+    const res = await apiFetch('deletePersonal', { id: idPendDel });
+    if (res && res.ok) {
+      mostrarBanner('ok', res.mensaje || 'Administrador eliminado correctamente.');
+      await cargar();
+      limpiar();
+    } else {
+      mostrarBanner('err', '⚠ ' + (res && res.error ? res.error : 'Error al eliminar.'));
+    }
+  } catch(e) {
+    mostrarBanner('err', '⚠ Error de conexión. Intenta de nuevo.');
+  }
+}
+
+// ════════════ UTILIDADES ════════════
+function mostrarBanner(tipo, msg) {
+  ocultarBanners();
+  const el = document.getElementById('banner-' + tipo);
+  el.textContent = msg;
+  el.classList.add('show');
+  el.scrollIntoView({ block: 'nearest' });
+}
+
+function ocultarBanners() {
+  document.getElementById('banner-ok').classList.remove('show');
+  document.getElementById('banner-err').classList.remove('show');
+}
+
+function limpiarErrores() {
+  document.getElementById('f-nombre').classList.remove('err');
+  document.getElementById('e-nombre').textContent = '';
+}
+
+function clearErr(inputId, errId) {
+  document.getElementById(inputId).classList.remove('err');
+  document.getElementById(errId).textContent = '';
+}
+
+// Cerrar modal al presionar Escape
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') cerrarModal();
+});
+</script>
+</body>
+</html>

@@ -7,25 +7,33 @@ function handleRequest(e) {
   const action = e.parameter.action;
   let result;
   try {
-    if      (action === 'getHabitantes')   result = getHabitantes();
-    else if (action === 'getPersonal')     result = getPersonal();
-    else if (action === 'saveIngreso')     result = saveIngreso(e.parameter);
-    else if (action === 'saveSalida')      result = saveSalida(e.parameter);
-    else if (action === 'getNextRecibo')   result = getNextRecibo();
-    else if (action === 'getNextRegistro') result = getNextRegistro();
-    else if (action === 'getTotales')          result = getTotales();
-    else if (action === 'getIngresos')         result = getIngresos();
-    else if (action === 'getSalidas')          result = getSalidas();
-    else if (action === 'updateIngreso')       result = updateIngreso(e.parameter);
-    else if (action === 'updateSalida')        result = updateSalida(e.parameter);
-    else if (action === 'deleteRow')           result = deleteRow(e.parameter);
-    else if (action === 'regularizarMonedas')  result = regularizarMonedas();
-    else if (action === 'getAbonos')           result = getAbonos(e.parameter);
-    else if (action === 'saveAbono')           result = saveAbono(e.parameter);
-    else if (action === 'saveHabitante')       result = saveHabitante(e.parameter);
-    else if (action === 'deleteHabitante')     result = deleteHabitante(e.parameter);
-    else if (action === 'getResidenteAuth')    result = getResidenteAuth(e.parameter);
-    else if (action === 'getResidenteData')    result = getResidenteData(e.parameter);
+    if      (action === 'getHabitantes')      result = getHabitantes();
+    else if (action === 'getPersonal')        result = getPersonal();
+    else if (action === 'saveIngreso')        result = saveIngreso(e.parameter);
+    else if (action === 'saveSalida')         result = saveSalida(e.parameter);
+    else if (action === 'getNextRecibo')      result = getNextRecibo();
+    else if (action === 'getNextRegistro')    result = getNextRegistro();
+    else if (action === 'getTotales')         result = getTotales();
+    else if (action === 'getIngresos')        result = getIngresos();
+    else if (action === 'getSalidas')         result = getSalidas();
+    else if (action === 'updateIngreso')      result = updateIngreso(e.parameter);
+    else if (action === 'updateSalida')       result = updateSalida(e.parameter);
+    else if (action === 'deleteRow')          result = deleteRow(e.parameter);
+    else if (action === 'regularizarMonedas') result = regularizarMonedas();
+    else if (action === 'getAbonos')          result = getAbonos(e.parameter);
+    else if (action === 'saveAbono')          result = saveAbono(e.parameter);
+    else if (action === 'saveHabitante')      result = saveHabitante(e.parameter);
+    else if (action === 'deleteHabitante')    result = deleteHabitante(e.parameter);
+    else if (action === 'getResidenteAuth')   result = getResidenteAuth(e.parameter);
+    else if (action === 'getResidenteData')   result = getResidenteData(e.parameter);
+    else if (action === 'savePersonal')       result = savePersonal(e.parameter);
+    else if (action === 'updatePersonal')     result = updatePersonal(e.parameter);
+    else if (action === 'deletePersonal')     result = deletePersonal(e.parameter);
+    else if (action === 'getToken')           result = getToken(e.parameter);
+    else if (action === 'saveAdminPassword')  result = saveAdminPassword(e.parameter);
+    else if (action === 'logAudit')           result = { ok: true };
+    else if (action === 'setLock')            result = { ok: true, taken: false };
+    else if (action === 'releaseLock')        result = { ok: true };
     else result = { error: 'Acción no reconocida' };
   } catch(err) {
     result = { error: err.message };
@@ -35,11 +43,13 @@ function handleRequest(e) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
+// ══════════════════════════════════════════════════════════════
+//  HABITANTES
+// ══════════════════════════════════════════════════════════════
+
 function getHabitantes() {
   const data = SpreadsheetApp.getActiveSpreadsheet()
     .getSheetByName('HABITANTES').getDataRange().getValues();
-  // Columnas: A=Interior, B=Nombre, C=PIN
-  // hasPin: indica si el residente tiene PIN asignado (no expone el PIN)
   return data.slice(1)
     .filter(r => String(r[0]).trim())
     .map(r => ({
@@ -49,18 +59,15 @@ function getHabitantes() {
     }));
 }
 
-// ─── Guardar residente: agrega (modo='add') o modifica (modo='edit') ───
-// Columnas HABITANTES: A=Interior, B=Nombre, C=PIN
 function saveHabitante(p) {
-  const ss      = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet   = ss.getSheetByName('HABITANTES');
+  const ss       = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet    = ss.getSheetByName('HABITANTES');
   const interior = String(p.interior).trim();
   const nombre   = String(p.nombre).trim();
   const pin      = String(p.pin || '').trim();
-  const modo     = p.modo; // 'add' | 'edit'
+  const modo     = p.modo;
   const oldInt   = String(p.oldInterior || '').trim();
 
-  // Buscar duplicados (excluye la fila que se está editando)
   const data = sheet.getDataRange().getValues();
   for (let i = 1; i < data.length; i++) {
     const intFila = String(data[i][0]).trim();
@@ -79,11 +86,9 @@ function saveHabitante(p) {
     if (filaEncontrada < 0) return { ok: false, error: 'Registro no encontrado.' };
     sheet.getRange(filaEncontrada, 1).setValue(interior);
     sheet.getRange(filaEncontrada, 2).setValue(nombre);
-    // Actualiza PIN solo si se envió uno nuevo; deja el existente si viene vacío
     if (pin) sheet.getRange(filaEncontrada, 3).setValue(pin);
   }
 
-  // Ordenar por columna A (Interior) ascendente — incluir col C (PIN)
   const lastRow = sheet.getLastRow();
   if (lastRow > 2) {
     sheet.getRange(2, 1, lastRow - 1, 3).sort({ column: 1, ascending: true });
@@ -94,10 +99,23 @@ function saveHabitante(p) {
     : 'Residente ' + interior + ' modificado correctamente.' };
 }
 
-// ─── Autenticación de residente: verifica Interior + PIN ───────────────
+function deleteHabitante(p) {
+  const sheet    = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('HABITANTES');
+  const interior = String(p.interior).trim();
+  const data     = sheet.getDataRange().getValues();
+
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]).trim() === interior) {
+      sheet.deleteRow(i + 1);
+      return { ok: true, mensaje: 'Interior ' + interior + ' eliminado correctamente.' };
+    }
+  }
+  return { ok: false, error: 'Interior ' + interior + ' no encontrado.' };
+}
+
 function getResidenteAuth(p) {
-  const sheet   = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('HABITANTES');
-  const data    = sheet.getDataRange().getValues();
+  const sheet    = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('HABITANTES');
+  const data     = sheet.getDataRange().getValues();
   const interior = String(p.interior || '').trim().toUpperCase();
   const pin      = String(p.pin || '').trim();
 
@@ -118,16 +136,12 @@ function getResidenteAuth(p) {
   return { ok: false, error: 'Interior ' + interior + ' no encontrado.' };
 }
 
-// ─── Datos del residente: historial de pagos filtrado por interior ──────
-// Aplica la misma normalización de columnas que getIngresos()
-// para manejar registros en formato antiguo (sin cod_admin/administrador)
 function getResidenteData(p) {
   const interior = String(p.interior || '').trim().toUpperCase();
   if (!interior) return { error: 'Interior requerido.' };
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-  // Nombre del residente
   const habSheet = ss.getSheetByName('HABITANTES');
   const habData  = habSheet.getDataRange().getValues();
   let nombre = '';
@@ -138,7 +152,6 @@ function getResidenteData(p) {
     }
   }
 
-  // Ingresos — leer 15 cols para cubrir formato antiguo de 15 columnas
   const sheet   = ss.getSheetByName('BD_INGRESOS');
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return { ok: true, interior, nombre, ingresos: [] };
@@ -148,45 +161,27 @@ function getResidenteData(p) {
   const ingresos = sheet.getRange(2, 1, lastRow - 1, 15).getValues()
     .filter(r => r[0] !== '')
     .map(r => {
-      // 1. Convertir fechas a ISO
       r = r.map(c => c instanceof Date
         ? Utilities.formatDate(c, 'America/Bogota', 'yyyy-MM-dd') : c);
-
-      // 2. Formato 15 cols: col B = clave_compuesta (no es fecha) → quitar
       if (!esFecha(r[1])) r.splice(1, 1);
-
-      // 3. Formato antiguo sin cod_admin: r[4]=cod_concepto(11-20) directo
-      //    Nuevo: r[4]=cod_admin, r[6]=cod_concepto
       const codPos4 = parseInt(r[4]);
       const codPos6 = parseInt(r[6]);
       const r6esConcepto = codPos6 >= 11 && codPos6 <= 20
         && String(r[6]).trim() === String(codPos6);
       if (codPos4 >= 11 && codPos4 <= 20 && !r6esConcepto) {
-        r.splice(4, 0, '', ''); // insertar cod_admin y administrador vacíos
+        r.splice(4, 0, '', '');
       }
-
       return r.slice(0, 14);
     })
-    // Filtrar por interior DESPUÉS de normalizar (r[2] = interior en ambos formatos)
     .filter(r => String(r[2]).trim().toUpperCase() === interior);
 
   return { ok: true, interior, nombre, ingresos };
 }
 
-// ─── Eliminar residente por Interior ───────────────────────────────────
-function deleteHabitante(p) {
-  const sheet   = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('HABITANTES');
-  const interior = String(p.interior).trim();
-  const data    = sheet.getDataRange().getValues();
-
-  for (let i = 1; i < data.length; i++) {
-    if (String(data[i][0]).trim() === interior) {
-      sheet.deleteRow(i + 1);
-      return { ok: true, mensaje: 'Interior ' + interior + ' eliminado correctamente.' };
-    }
-  }
-  return { ok: false, error: 'Interior ' + interior + ' no encontrado.' };
-}
+// ══════════════════════════════════════════════════════════════
+//  PERSONAL (Administradores)
+//  Hoja PERSONAL: A=id | B=nombre | C=cargo
+// ══════════════════════════════════════════════════════════════
 
 function getPersonal() {
   const data = SpreadsheetApp.getActiveSpreadsheet()
@@ -194,8 +189,140 @@ function getPersonal() {
   return data.slice(1).filter(r => r[0]).map(r => ({ id: r[0], nombre: r[1], cargo: r[2] }));
 }
 
+function savePersonal(p) {
+  const sheet  = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('PERSONAL');
+  const nombre = String(p.nombre || '').trim();
+  const cargo  = String(p.cargo  || '').trim();
+  if (!nombre) return { ok: false, error: 'El nombre es requerido.' };
+
+  const lastRow = sheet.getLastRow();
+  let nextId = 1;
+  if (lastRow > 1) {
+    const ids  = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+    const nums = ids.map(r => parseInt(r[0])).filter(n => !isNaN(n));
+    if (nums.length) nextId = Math.max(...nums) + 1;
+  }
+
+  sheet.appendRow([nextId, nombre, cargo]);
+  return { ok: true, id: nextId, mensaje: 'Administrador agregado correctamente.' };
+}
+
+function updatePersonal(p) {
+  const sheet  = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('PERSONAL');
+  const id     = parseInt(p.id);
+  const nombre = String(p.nombre || '').trim();
+  const cargo  = String(p.cargo  || '').trim();
+  if (!id || !nombre) return { ok: false, error: 'ID y nombre son requeridos.' };
+
+  const data = sheet.getDataRange().getValues();
+  for (let i = 1; i < data.length; i++) {
+    if (parseInt(data[i][0]) === id) {
+      sheet.getRange(i + 1, 2).setValue(nombre);
+      sheet.getRange(i + 1, 3).setValue(cargo);
+      return { ok: true, mensaje: 'Administrador actualizado correctamente.' };
+    }
+  }
+  return { ok: false, error: 'Administrador con ID ' + id + ' no encontrado.' };
+}
+
+function deletePersonal(p) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('PERSONAL');
+  const id    = parseInt(p.id);
+  if (!id) return { ok: false, error: 'ID requerido.' };
+
+  const data = sheet.getDataRange().getValues();
+  for (let i = 1; i < data.length; i++) {
+    if (parseInt(data[i][0]) === id) {
+      sheet.deleteRow(i + 1);
+      return { ok: true, mensaje: 'Administrador eliminado correctamente.' };
+    }
+  }
+  return { ok: false, error: 'Administrador con ID ' + id + ' no encontrado.' };
+}
+
+// ══════════════════════════════════════════════════════════════
+//  AUTENTICACIÓN
+//  Hoja BD_USUARIOS: A=usuario | B=password | C=role
+//  Si un usuario no tiene fila en BD_USUARIOS, usa clave temporal.
+// ══════════════════════════════════════════════════════════════
+
+const COMITE_DEFAULTS = {
+  'OtonielR':  { pass: 'OtonielR123',  role: 'admin' },
+  'PatriciaN': { pass: 'PatriciaN123', role: 'admin' },
+  'EloisaG':   { pass: 'EloisaG123',  role: 'admin' },
+  'NK2visor':  { pass: 'NK2visor',     role: 'visor' }
+};
+
+function getToken(p) {
+  const usuario  = String(p.usuario  || '').trim();
+  const password = String(p.password || '').trim();
+  if (!usuario || !password) return { ok: false };
+  if (!COMITE_DEFAULTS[usuario]) return { ok: false };
+
+  const role        = COMITE_DEFAULTS[usuario].role;
+  const defaultPass = COMITE_DEFAULTS[usuario].pass;
+
+  // Buscar clave personalizada en CONFIG_ADMIN (cols: A=Usuario, B=Password, C=Fecha)
+  const ss    = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName('CONFIG_ADMIN');
+  let storedPass = null;
+
+  if (sheet && sheet.getLastRow() > 1) {
+    const data = sheet.getDataRange().getValues();
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][0]).trim() === usuario) {
+        storedPass = String(data[i][1] || '').trim();
+        break;
+      }
+    }
+  }
+
+  const token = Utilities.getUuid();
+
+  if (!storedPass) {
+    // Sin clave en CONFIG_ADMIN: acepta la clave temporal y pide cambio
+    if (password !== defaultPass) return { ok: false };
+    return { ok: true, token, role, needsChange: true };
+  }
+
+  if (password !== storedPass) return { ok: false };
+  return { ok: true, token, role, needsChange: false };
+}
+
+function saveAdminPassword(p) {
+  const usuario  = String(p.usuario  || '').trim();
+  const password = String(p.password || '').trim();
+  if (!usuario || !password) return { ok: false, error: 'Datos incompletos.' };
+
+  const ss  = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName('CONFIG_ADMIN');
+
+  if (!sheet) {
+    sheet = ss.insertSheet('CONFIG_ADMIN');
+    sheet.appendRow(['Usuario', 'Password', 'Fecha cambio']);
+  }
+
+  const ahora = Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd HH:mm');
+  const data  = sheet.getDataRange().getValues();
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]).trim() === usuario) {
+      sheet.getRange(i + 1, 2).setValue(password);
+      sheet.getRange(i + 1, 3).setValue(ahora);
+      return { ok: true };
+    }
+  }
+
+  // Usuario nuevo en la hoja → agregar fila
+  sheet.appendRow([usuario, password, ahora]);
+  return { ok: true };
+}
+
+// ══════════════════════════════════════════════════════════════
+//  INGRESOS Y SALIDAS
+// ══════════════════════════════════════════════════════════════
+
 function getNextRecibo() {
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BD_INGRESOS');
+  const sheet   = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BD_INGRESOS');
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return { next: 10815 };
   const vals = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
@@ -204,7 +331,7 @@ function getNextRecibo() {
 }
 
 function getNextRegistro() {
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BD_SALIDAS');
+  const sheet   = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BD_SALIDAS');
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return { next: 'NK-38' };
   const vals = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
@@ -217,7 +344,7 @@ function getNextRegistro() {
 function getTotales() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-  const ing = ss.getSheetByName('BD_INGRESOS');
+  const ing    = ss.getSheetByName('BD_INGRESOS');
   const lastIng = ing.getLastRow();
   let totalIngresos = 0;
   if (lastIng > 1) {
@@ -225,10 +352,9 @@ function getTotales() {
     totCol.forEach(r => { totalIngresos += parseFloat(r[0]) || 0; });
   }
 
-  const sal = ss.getSheetByName('BD_SALIDAS');
+  const sal    = ss.getSheetByName('BD_SALIDAS');
   const lastSal = sal.getLastRow();
-  let totalSalidas = 0;
-  let totalSaldoSalidas = 0;
+  let totalSalidas = 0, totalSaldoSalidas = 0;
   if (lastSal > 1) {
     const colG = sal.getRange(2, 7, lastSal - 1, 1).getValues();
     colG.forEach(r => { totalSalidas += parseFloat(r[0]) || 0; });
@@ -266,28 +392,28 @@ function saveSalida(p) {
   return { ok: true, mensaje: 'Salida guardada correctamente' };
 }
 
-// ══════════ CACHÉ ══════════
 function invalidarCache_() {
   CacheService.getScriptCache().removeAll(['nk2_ingresos', 'nk2_salidas']);
 }
 
-// ══════════ CONSULTAS ══════════
 function getIngresos() {
-  const cache = CacheService.getScriptCache();
+  const cache  = CacheService.getScriptCache();
   const cached = cache.get('nk2_ingresos');
   if (cached) { try { return JSON.parse(cached); } catch(e) {} }
 
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BD_INGRESOS');
+  const sheet   = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BD_INGRESOS');
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return [];
-  const rows = sheet.getRange(2, 1, lastRow - 1, 15).getValues();
+
+  const rows   = sheet.getRange(2, 1, lastRow - 1, 15).getValues();
   const result = [];
+  const esFecha = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+
   for (let i = 0; i < rows.length; i++) {
     let r = rows[i];
     if (r[0] === '') continue;
     const sheetRow = i + 2;
     r = r.map(c => c instanceof Date ? Utilities.formatDate(c, 'America/Bogota', 'yyyy-MM-dd') : c);
-    const esFecha = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
     if (!esFecha(r[1])) { r.splice(1, 1); }
     const codPos4 = parseInt(r[4]);
     const codPos6 = parseInt(r[6]);
@@ -305,14 +431,15 @@ function getIngresos() {
 }
 
 function getSalidas() {
-  const cache = CacheService.getScriptCache();
+  const cache  = CacheService.getScriptCache();
   const cached = cache.get('nk2_salidas');
   if (cached) { try { return JSON.parse(cached); } catch(e) {} }
 
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BD_SALIDAS');
+  const sheet   = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BD_SALIDAS');
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return [];
-  const rows = sheet.getRange(2, 1, lastRow - 1, 10).getValues();
+
+  const rows   = sheet.getRange(2, 1, lastRow - 1, 10).getValues();
   const result = [];
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
@@ -327,8 +454,8 @@ function getSalidas() {
 
 function updateIngreso(p) {
   invalidarCache_();
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BD_INGRESOS');
-  const row = parseInt(p.rowIndex);
+  const sheet  = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BD_INGRESOS');
+  const row    = parseInt(p.rowIndex);
   const values = [
     p.factura, p.fecha, p.interior, p.nombre,
     p.cod_admin||'', p.administrador||'', p.cod_concepto, p.concepto,
@@ -342,10 +469,10 @@ function updateIngreso(p) {
 
 function updateSalida(p) {
   invalidarCache_();
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BD_SALIDAS');
-  const row = parseInt(p.rowIndex);
-  const total = parseFloat(p.vlr_total)||0;
-  const abono = parseFloat(p.abono)||0;
+  const sheet  = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BD_SALIDAS');
+  const row    = parseInt(p.rowIndex);
+  const total  = parseFloat(p.vlr_total)||0;
+  const abono  = parseFloat(p.abono)||0;
   const values = [
     p.cod_registro, p.fecha, p.cod_admin||'', p.administrador,
     p.cod_concepto, p.concepto,
@@ -360,7 +487,7 @@ function deleteRow(p) {
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(p.sheet);
   if (!sheet) return { ok: false, error: 'Hoja no encontrada: ' + p.sheet };
   const rowIndex = parseInt(p.rowIndex);
-  const lastRow = sheet.getLastRow();
+  const lastRow  = sheet.getLastRow();
   if (isNaN(rowIndex) || rowIndex < 2 || rowIndex > lastRow) {
     return { ok: false, error: 'Fila inválida: ' + p.rowIndex + ' (rango 2-' + lastRow + ')' };
   }
@@ -370,39 +497,26 @@ function deleteRow(p) {
 
 // ══════════════════════════════════════════════════════════════
 //  REGULARIZACIÓN DE CAMPOS MONEDA
-//  Convierte todos los valores monetarios a número puro y
-//  aplica formato #,##0 para que las entradas futuras sean
-//  consistentes.
-//
-//  BD_INGRESOS → columnas I (9), J (10), M (13)  [1-based]
-//  BD_SALIDAS  → columnas G (7), H (8),  I (9)   [1-based]
-//
-//  Puedes ejecutar esta función directamente desde el editor
-//  de Apps Script (botón ▶ Run) o llamarla vía API con
-//  action=regularizarMonedas
 // ══════════════════════════════════════════════════════════════
 
 function toNum_(v) {
   if (typeof v === 'number') return v;
   var s = String(v).replace(/[\s$]/g, '').trim();
   if (!s) return 0;
-  // Formato colombiano: "95.000" o "95.000,50"
   if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s))
     return parseFloat(s.replace(/\./g, '').replace(',', '.')) || 0;
-  // Punto como decimal o número plano
   return parseFloat(s.replace(',', '.')) || 0;
 }
 
 function regularizarMonedas() {
-  var ss   = SpreadsheetApp.getActiveSpreadsheet();
-  var fmt  = '#,##0';
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var fmt = '#,##0';
   var filas, rng, vals, i;
 
-  // ── BD_INGRESOS ──────────────────────────────────────────────
   var shI = ss.getSheetByName('BD_INGRESOS');
   if (shI && shI.getLastRow() > 1) {
     filas = shI.getLastRow() - 1;
-    [9, 10, 13].forEach(function(col) {           // I, J, M
+    [9, 10, 13].forEach(function(col) {
       rng  = shI.getRange(2, col, filas, 1);
       vals = rng.getValues();
       for (i = 0; i < vals.length; i++) vals[i][0] = toNum_(vals[i][0]);
@@ -411,11 +525,10 @@ function regularizarMonedas() {
     });
   }
 
-  // ── BD_SALIDAS ───────────────────────────────────────────────
   var shS = ss.getSheetByName('BD_SALIDAS');
   if (shS && shS.getLastRow() > 1) {
     filas = shS.getLastRow() - 1;
-    [7, 8, 9].forEach(function(col) {             // G, H, I
+    [7, 8, 9].forEach(function(col) {
       rng  = shS.getRange(2, col, filas, 1);
       vals = rng.getValues();
       for (i = 0; i < vals.length; i++) vals[i][0] = toNum_(vals[i][0]);
@@ -429,10 +542,9 @@ function regularizarMonedas() {
 
 // ══════════════════════════════════════════════════════════════
 //  ABONOS
-//  Hoja requerida: BD_ABONOS
-//  Columnas: A=cod_registro | B=fecha | C=administrador |
-//            D=concepto | E=vlr_total_obra | F=vlr_abono |
-//            G=saldo | H=observacion
+//  Hoja BD_ABONOS: A=cod_registro | B=fecha | C=administrador
+//                  D=concepto | E=vlr_total_obra | F=vlr_abono
+//                  G=saldo | H=observacion
 // ══════════════════════════════════════════════════════════════
 
 function getAbonos(p) {
@@ -444,7 +556,7 @@ function getAbonos(p) {
   var cod  = p && p.cod_registro ? String(p.cod_registro).trim().toLowerCase() : '';
   return data
     .filter(function(r) {
-      if (!cod) return r[0] !== '';  // sin filtro → todos los registros
+      if (!cod) return r[0] !== '';
       return String(r[0]).trim().toLowerCase() === cod;
     })
     .map(function(r) {
@@ -457,9 +569,7 @@ function getAbonos(p) {
 }
 
 function saveAbono(p) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-
-  // 1. Buscar la fila en BD_SALIDAS que corresponde al cod_registro
+  var ss      = SpreadsheetApp.getActiveSpreadsheet();
   var shSal   = ss.getSheetByName('BD_SALIDAS');
   var lastSal = shSal.getLastRow();
   var rowSal  = -1;
@@ -468,7 +578,7 @@ function saveAbono(p) {
     var codCol = shSal.getRange(2, 1, lastSal - 1, 1).getValues();
     for (var i = 0; i < codCol.length; i++) {
       if (String(codCol[i][0]).trim().toLowerCase() === String(p.cod_registro).trim().toLowerCase()) {
-        rowSal = i + 2; // fila real en la hoja (1-indexed + encabezado)
+        rowSal = i + 2;
         break;
       }
     }
@@ -478,7 +588,6 @@ function saveAbono(p) {
     return { error: 'No se encontró el registro "' + p.cod_registro + '" en BD_SALIDAS.' };
   }
 
-  // 2. Leer total y abono acumulado actual de BD_SALIDAS (cols G=7, H=8, I=9)
   var vlrTotal      = parseFloat(shSal.getRange(rowSal, 7).getValue()) || 0;
   var abonadoActual = parseFloat(shSal.getRange(rowSal, 8).getValue()) || 0;
   var nuevoAbono    = parseFloat(p.vlr_abono) || 0;
@@ -486,11 +595,9 @@ function saveAbono(p) {
   var nuevoAbonadoTotal = abonadoActual + nuevoAbono;
   var nuevoSaldo        = Math.max(0, vlrTotal - nuevoAbonadoTotal);
 
-  // 3. Actualizar BD_SALIDAS: cols H (abono acum.) e I (saldo)
   shSal.getRange(rowSal, 8).setValue(nuevoAbonadoTotal);
   shSal.getRange(rowSal, 9).setValue(nuevoSaldo);
 
-  // 4. Registrar en BD_ABONOS (crear hoja si no existe)
   var shAb = ss.getSheetByName('BD_ABONOS');
   if (!shAb) {
     shAb = ss.insertSheet('BD_ABONOS');
@@ -499,18 +606,12 @@ function saveAbono(p) {
   }
 
   shAb.appendRow([
-    p.cod_registro,
-    p.fecha,
-    p.administrador,
-    p.concepto,
-    vlrTotal,
-    nuevoAbono,
-    nuevoSaldo,
-    p.observacion
+    p.cod_registro, p.fecha, p.administrador, p.concepto,
+    vlrTotal, nuevoAbono, nuevoSaldo, p.observacion
   ]);
 
   return {
-    ok:     true,
+    ok:      true,
     mensaje: 'Abono de ' + nuevoAbono.toLocaleString() + ' registrado. Saldo pendiente: ' + nuevoSaldo.toLocaleString() + '.'
   };
 }
