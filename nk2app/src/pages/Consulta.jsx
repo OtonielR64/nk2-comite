@@ -30,7 +30,6 @@ const fmtMes = m => {
   const match = String(m).match(/^(\d{4})-(\d{2})/)
   if (match) return `${meses[parseInt(match[2]) - 1]}-${match[1]}`
   return String(m)
-  return m
 }
 const fmtFecha = f => {
   if (!f) return ''
