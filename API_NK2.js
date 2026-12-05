@@ -7,6 +7,12 @@ function handleRequest(e) {
   const action = e.parameter.action;
   let result;
   try {
+    const bloqueo = autorizar_(action, e.parameter);
+    if (bloqueo) {
+      return ContentService
+        .createTextOutput(JSON.stringify(bloqueo))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
     if      (action === 'getHabitantes')      result = getHabitantes();
     else if (action === 'getPersonal')        result = getPersonal();
     else if (action === 'saveIngreso')        result = saveIngreso(e.parameter);
@@ -31,6 +37,10 @@ function handleRequest(e) {
     else if (action === 'deletePersonal')     result = deletePersonal(e.parameter);
     else if (action === 'getToken')           result = getToken(e.parameter);
     else if (action === 'saveAdminPassword')  result = saveAdminPassword(e.parameter);
+    else if (action === 'getUsuarios')        result = getUsuarios(e.parameter);
+    else if (action === 'saveUsuario')        result = saveUsuario(e.parameter);
+    else if (action === 'updateUsuario')      result = updateUsuario(e.parameter);
+    else if (action === 'deleteUsuario')      result = deleteUsuario(e.parameter);
     else if (action === 'logAudit')           result = { ok: true };
     else if (action === 'setLock')            result = { ok: true, taken: false };
     else if (action === 'releaseLock')        result = { ok: true };
@@ -122,15 +132,24 @@ function getResidenteAuth(p) {
   if (!interior || !pin)
     return { ok: false, error: 'Interior y PIN son requeridos.' };
 
+  const kf = 'i_' + interior.toLowerCase();
+  if (intentosFallidos_(kf) >= MAX_INTENTOS) return { ok: false, error: MSG_BLOQUEO };
+
   for (let i = 1; i < data.length; i++) {
     if (String(data[i][0]).trim().toUpperCase() === interior) {
       const pinGuardado = String(data[i][2] || '').trim();
       if (!pinGuardado)
         return { ok: false, error: 'Este interior no tiene PIN asignado. Contacta al administrador.' };
-      if (pinGuardado === pin)
-        return { ok: true, interior: String(data[i][0]).trim(), nombre: String(data[i][1]) };
-      else
-        return { ok: false, error: 'PIN incorrecto.' };
+      if (pinGuardado === pin) {
+        limpiarFallos_(kf);
+        const intInterior = String(data[i][0]).trim();
+        const token = Utilities.getUuid();
+        CacheService.getScriptCache().put('tok_' + token,
+          JSON.stringify({ usuario: intInterior, role: 'residente', interior: intInterior, superadmin: false }), 21600);
+        return { ok: true, interior: intInterior, nombre: String(data[i][1]), token };
+      }
+      registrarFallo_(kf);
+      return { ok: false, error: 'PIN incorrecto.' };
     }
   }
   return { ok: false, error: 'Interior ' + interior + ' no encontrado.' };
@@ -241,11 +260,25 @@ function deletePersonal(p) {
 }
 
 // ══════════════════════════════════════════════════════════════
-//  AUTENTICACIÓN
-//  Hoja BD_USUARIOS: A=usuario | B=password | C=role
-//  Si un usuario no tiene fila en BD_USUARIOS, usa clave temporal.
+//  AUTENTICACIÓN Y GESTIÓN DE USUARIOS
+//
+//  Hoja USUARIOS (se crea sola la primera vez que alguien inicia sesión):
+//    A=Usuario | B=Clave (hash SHA-256) | C=Rol (admin|visor) |
+//    D=Activo (SI|NO) | E=Cambiar clave (SI|NO) | F=Fecha
+//
+//  SUPERADMIN está escrito aquí en el código, NO en la hoja:
+//    - no se puede crear, editar, desactivar ni eliminar desde la aplicación
+//    - nadie puede quitarle el acceso editando la hoja USUARIOS
+//    - su clave vive en CONFIG_ADMIN (como hasta ahora)
+//  Para las páginas HTML su rol sigue siendo 'admin'; la respuesta de
+//  getToken añade superadmin:true, que el servidor verifica con el token.
 // ══════════════════════════════════════════════════════════════
 
+const SUPERADMIN    = 'OtonielR';
+const HOJA_USUARIOS = 'USUARIOS';
+const ROLES_USUARIO = ['admin', 'visor'];
+
+// Solo sirven para sembrar la hoja USUARIOS la primera vez.
 const COMITE_DEFAULTS = {
   'OtonielR':  { pass: 'OtonielR123',  role: 'admin' },
   'PatriciaN': { pass: 'PatriciaN123', role: 'admin' },
@@ -253,56 +286,203 @@ const COMITE_DEFAULTS = {
   'NK2visor':  { pass: 'NK2visor',     role: 'visor' }
 };
 
+function hashClave_(clave) {
+  const bytes = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256, 'nk2|' + clave, Utilities.Charset.UTF_8);
+  return Utilities.base64Encode(bytes);
+}
+
+function ahora_() {
+  return Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd HH:mm');
+}
+
+// Clave personalizada guardada en CONFIG_ADMIN (A=Usuario, B=Password, C=Fecha)
+function claveConfigAdmin_(usuario) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('CONFIG_ADMIN');
+  if (!sheet || sheet.getLastRow() < 2) return null;
+  const data = sheet.getDataRange().getValues();
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]).trim() === usuario) {
+      return String(data[i][1] || '').trim() || null;
+    }
+  }
+  return null;
+}
+
+// Devuelve la hoja USUARIOS; si no existe la crea y siembra con los usuarios
+// que ya existían (conservando la clave que cada uno tenía).
+// Importante: llamarla ANTES de tomar el LockService en quien la use.
+function hojaUsuarios_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(HOJA_USUARIOS);
+  if (sheet) return sheet;
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    sheet = ss.getSheetByName(HOJA_USUARIOS);
+    if (!sheet) {
+      sheet = ss.insertSheet(HOJA_USUARIOS);
+      sheet.appendRow(['Usuario', 'Clave (hash)', 'Rol', 'Activo', 'Cambiar clave', 'Fecha']);
+      Object.keys(COMITE_DEFAULTS).forEach(u => {
+        if (u === SUPERADMIN) return;
+        const d      = COMITE_DEFAULTS[u];
+        const propia = claveConfigAdmin_(u);
+        sheet.appendRow([u, hashClave_(propia || d.pass), d.role, 'SI', propia ? 'NO' : 'SI', ahora_()]);
+      });
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  return sheet;
+}
+
+// Busca un usuario en la hoja. exacto=true distingue mayúsculas (login).
+function buscarUsuario_(sheet, usuario, exacto) {
+  const data  = sheet.getDataRange().getValues();
+  const clave = exacto ? usuario : usuario.toLowerCase();
+  for (let i = 1; i < data.length; i++) {
+    const u = String(data[i][0]).trim();
+    if ((exacto ? u : u.toLowerCase()) === clave) return { fila: i + 1, r: data[i] };
+  }
+  return null;
+}
+
+// Sesiones: el token queda guardado 6 h (máximo de CacheService) con su usuario y rol.
+function sesion_(token) {
+  if (!token) return null;
+  const v = CacheService.getScriptCache().get('tok_' + token);
+  return v ? JSON.parse(v) : null;
+}
+
+function exigirSuper_(p) {
+  const s = sesion_(p.token);
+  if (!s || !s.superadmin)
+    throw new Error('Solo el superadministrador puede gestionar usuarios. Vuelve a iniciar sesión si ya lo eres.');
+  return s;
+}
+
+function esSuperadmin_(usuario) {
+  return String(usuario).trim().toLowerCase() === SUPERADMIN.toLowerCase();
+}
+
+// ── Control de acceso por acción ───────────────────────────────
+// Sin token válido no se ejecuta nada, salvo los inicios de sesión.
+const ACCIONES_PUBLICAS = ['getToken', 'getResidenteAuth', 'logAudit', 'setLock', 'releaseLock'];
+const ACCIONES_LECTURA  = ['getHabitantes', 'getPersonal', 'getTotales', 'getIngresos',
+                           'getSalidas', 'getAbonos', 'getNextRecibo', 'getNextRegistro'];
+const ACCIONES_ADMIN    = ['saveIngreso', 'saveSalida', 'updateIngreso', 'updateSalida', 'deleteRow',
+                           'regularizarMonedas', 'saveAbono', 'saveHabitante', 'deleteHabitante',
+                           'savePersonal', 'updatePersonal', 'deletePersonal'];
+// saveAdminPassword y las acciones de usuarios validan su propio token.
+// getResidenteData: solo con sesión de residente y solo su interior.
+
+function autorizar_(action, p) {
+  if (ACCIONES_PUBLICAS.indexOf(action) >= 0) return null;
+  const otras = ['saveAdminPassword', 'getUsuarios', 'saveUsuario', 'updateUsuario', 'deleteUsuario'];
+  if (otras.indexOf(action) >= 0) return null;
+
+  const s = sesion_(p.token);
+  if (!s) return { ok: false, error: 'SESION_INVALIDA' };
+
+  if (action === 'getResidenteData') {
+    if (s.role !== 'residente') return { ok: false, error: 'Acceso no permitido.' };
+    p.interior = s.interior;            // solo puede ver su propio interior
+    return null;
+  }
+  if (s.role === 'residente') return { ok: false, error: 'Acceso no permitido.' };
+
+  if (ACCIONES_LECTURA.indexOf(action) >= 0) return null;
+  if (ACCIONES_ADMIN.indexOf(action) >= 0) {
+    return s.role === 'admin' ? null : { ok: false, error: 'Tu usuario solo tiene permiso de consulta.' };
+  }
+  return { ok: false, error: 'Acción no reconocida' };
+}
+
+// Bloqueo temporal tras 5 intentos fallidos (15 min) por usuario/interior.
+function intentosFallidos_(clave) {
+  return parseInt(CacheService.getScriptCache().get('fail_' + clave) || '0', 10);
+}
+function registrarFallo_(clave) {
+  CacheService.getScriptCache().put('fail_' + clave, String(intentosFallidos_(clave) + 1), 900);
+}
+function limpiarFallos_(clave) {
+  CacheService.getScriptCache().put('fail_' + clave, '0', 60);
+}
+const MAX_INTENTOS = 5;
+const MSG_BLOQUEO  = 'Demasiados intentos fallidos. Espera 15 minutos e intenta de nuevo.';
+
 function getToken(p) {
   const usuario  = String(p.usuario  || '').trim();
   const password = String(p.password || '').trim();
   if (!usuario || !password) return { ok: false };
-  if (!COMITE_DEFAULTS[usuario]) return { ok: false };
 
-  const role        = COMITE_DEFAULTS[usuario].role;
-  const defaultPass = COMITE_DEFAULTS[usuario].pass;
+  const kf = 'u_' + usuario.toLowerCase();
+  if (intentosFallidos_(kf) >= MAX_INTENTOS) return { ok: false, error: MSG_BLOQUEO };
+  const r = getTokenInterno_(usuario, password);
+  if (r.ok) limpiarFallos_(kf); else if (!r.error) registrarFallo_(kf);
+  return r;
+}
 
-  // Buscar clave personalizada en CONFIG_ADMIN (cols: A=Usuario, B=Password, C=Fecha)
-  const ss    = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet = ss.getSheetByName('CONFIG_ADMIN');
-  let storedPass = null;
+function getTokenInterno_(usuario, password) {
+  let role, needsChange, superadmin = false;
 
-  if (sheet && sheet.getLastRow() > 1) {
-    const data = sheet.getDataRange().getValues();
-    for (let i = 1; i < data.length; i++) {
-      if (String(data[i][0]).trim() === usuario) {
-        storedPass = String(data[i][1] || '').trim();
-        break;
-      }
-    }
+  if (usuario === SUPERADMIN) {
+    const stored = claveConfigAdmin_(usuario);
+    if (password !== (stored || COMITE_DEFAULTS[SUPERADMIN].pass)) return { ok: false };
+    role = 'admin'; needsChange = !stored; superadmin = true;
+  } else {
+    const f = buscarUsuario_(hojaUsuarios_(), usuario, true);
+    if (!f || hashClave_(password) !== String(f.r[1])) return { ok: false };
+    if (String(f.r[3]).toUpperCase() !== 'SI')
+      return { ok: false, error: 'Usuario desactivado. Contacta al superadministrador.' };
+    role        = String(f.r[2]);
+    needsChange = String(f.r[4]).toUpperCase() === 'SI';
   }
 
   const token = Utilities.getUuid();
-
-  if (!storedPass) {
-    // Sin clave en CONFIG_ADMIN: acepta la clave temporal y pide cambio
-    if (password !== defaultPass) return { ok: false };
-    return { ok: true, token, role, needsChange: true };
-  }
-
-  if (password !== storedPass) return { ok: false };
-  return { ok: true, token, role, needsChange: false };
+  CacheService.getScriptCache().put('tok_' + token,
+    JSON.stringify({ usuario, role, superadmin }), 21600);
+  return { ok: true, token, role, needsChange, superadmin };
 }
 
+// Cambio de clave propio. Exige un token válido del mismo usuario
+// (antes cualquiera podía cambiar la clave de cualquiera).
 function saveAdminPassword(p) {
   const usuario  = String(p.usuario  || '').trim();
   const password = String(p.password || '').trim();
   if (!usuario || !password) return { ok: false, error: 'Datos incompletos.' };
+  if (password.length < 6)   return { ok: false, error: 'La clave debe tener mínimo 6 caracteres.' };
 
-  const ss  = SpreadsheetApp.getActiveSpreadsheet();
+  const s = sesion_(p.token);
+  if (!s || s.usuario !== usuario)
+    return { ok: false, error: 'Sesión no válida. Vuelve a iniciar sesión.' };
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  if (usuario !== SUPERADMIN) {
+    const sheet = hojaUsuarios_();
+    const lock  = LockService.getScriptLock();
+    lock.waitLock(15000);
+    try {
+      const f = buscarUsuario_(sheet, usuario, true);
+      if (!f) return { ok: false, error: 'Usuario no encontrado.' };
+      sheet.getRange(f.fila, 2).setValue(hashClave_(password));
+      sheet.getRange(f.fila, 5).setValue('NO');
+      sheet.getRange(f.fila, 6).setValue(ahora_());
+    } finally {
+      lock.releaseLock();
+    }
+    return { ok: true };
+  }
+
+  // Superadmin: CONFIG_ADMIN, como siempre
   let sheet = ss.getSheetByName('CONFIG_ADMIN');
-
   if (!sheet) {
     sheet = ss.insertSheet('CONFIG_ADMIN');
     sheet.appendRow(['Usuario', 'Password', 'Fecha cambio']);
   }
-
-  const ahora = Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd HH:mm');
+  const ahora = ahora_();
   const data  = sheet.getDataRange().getValues();
   for (let i = 1; i < data.length; i++) {
     if (String(data[i][0]).trim() === usuario) {
@@ -311,10 +491,106 @@ function saveAdminPassword(p) {
       return { ok: true };
     }
   }
-
-  // Usuario nuevo en la hoja → agregar fila
   sheet.appendRow([usuario, password, ahora]);
   return { ok: true };
+}
+
+// ── Gestión de usuarios (solo superadmin) ──────────────────────
+
+function getUsuarios(p) {
+  exigirSuper_(p);
+  const lista = [{ usuario: SUPERADMIN, rol: 'superadmin', activo: true, cambiar: false, protegido: true }];
+  hojaUsuarios_().getDataRange().getValues().slice(1)
+    .filter(r => String(r[0]).trim())
+    .forEach(r => lista.push({
+      usuario:   String(r[0]).trim(),
+      rol:       String(r[2]),
+      activo:    String(r[3]).toUpperCase() === 'SI',
+      cambiar:   String(r[4]).toUpperCase() === 'SI',
+      protegido: false
+    }));
+  return { ok: true, usuarios: lista };
+}
+
+function saveUsuario(p) {
+  exigirSuper_(p);
+  const usuario  = String(p.usuario  || '').trim();
+  const password = String(p.password || '').trim();
+  const rol      = String(p.rol      || '').trim();
+
+  if (!/^[A-Za-z0-9._-]{3,30}$/.test(usuario))
+    return { ok: false, error: 'Usuario: de 3 a 30 caracteres (letras, números, punto, guion).' };
+  if (password.length < 6)
+    return { ok: false, error: 'La clave temporal debe tener mínimo 6 caracteres.' };
+  if (ROLES_USUARIO.indexOf(rol) < 0)
+    return { ok: false, error: 'Rol no válido.' };
+  if (esSuperadmin_(usuario))
+    return { ok: false, error: 'Ese nombre está reservado.' };
+
+  const sheet = hojaUsuarios_();
+  const lock  = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    if (buscarUsuario_(sheet, usuario, false))
+      return { ok: false, error: 'El usuario "' + usuario + '" ya existe.' };
+    sheet.appendRow([usuario, hashClave_(password), rol, 'SI', 'SI', ahora_()]);
+  } finally {
+    lock.releaseLock();
+  }
+  return { ok: true, mensaje: 'Usuario "' + usuario + '" creado. Deberá cambiar su clave al ingresar.' };
+}
+
+// Cambia rol, estado (activo SI|NO) o restablece la clave (nueva_password).
+function updateUsuario(p) {
+  exigirSuper_(p);
+  const usuario = String(p.usuario || '').trim();
+  if (!usuario)                return { ok: false, error: 'Usuario requerido.' };
+  if (esSuperadmin_(usuario))  return { ok: false, error: 'El superadministrador está protegido y no se puede modificar.' };
+
+  const rol    = p.rol    !== undefined ? String(p.rol).trim()    : null;
+  const activo = p.activo !== undefined ? String(p.activo).trim().toUpperCase() : null;
+  const nueva  = p.nueva_password !== undefined ? String(p.nueva_password).trim() : null;
+
+  if (rol !== null    && ROLES_USUARIO.indexOf(rol) < 0)    return { ok: false, error: 'Rol no válido.' };
+  if (activo !== null && activo !== 'SI' && activo !== 'NO') return { ok: false, error: 'Estado no válido.' };
+  if (nueva !== null  && nueva.length < 6)                  return { ok: false, error: 'La clave temporal debe tener mínimo 6 caracteres.' };
+
+  const sheet = hojaUsuarios_();
+  const lock  = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const f = buscarUsuario_(sheet, usuario, false);
+    if (!f) return { ok: false, error: 'Usuario no encontrado.' };
+    if (rol !== null)    sheet.getRange(f.fila, 3).setValue(rol);
+    if (activo !== null) sheet.getRange(f.fila, 4).setValue(activo);
+    if (nueva !== null) {
+      sheet.getRange(f.fila, 2).setValue(hashClave_(nueva));
+      sheet.getRange(f.fila, 5).setValue('SI');
+    }
+    sheet.getRange(f.fila, 6).setValue(ahora_());
+  } finally {
+    lock.releaseLock();
+  }
+  return { ok: true, mensaje: 'Usuario "' + usuario + '" actualizado.' };
+}
+
+function deleteUsuario(p) {
+  exigirSuper_(p);
+  const usuario = String(p.usuario || '').trim();
+  if (!usuario)               return { ok: false, error: 'Usuario requerido.' };
+  if (esSuperadmin_(usuario)) return { ok: false, error: 'El superadministrador está protegido y no se puede eliminar.' };
+
+  const sheet = hojaUsuarios_();
+  const lock  = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const f = buscarUsuario_(sheet, usuario, false);
+    if (!f) return { ok: false, error: 'Usuario no encontrado.' };
+    sheet.deleteRow(f.fila);
+  } finally {
+    lock.releaseLock();
+  }
+  return { ok: true, mensaje: 'Usuario "' + usuario + '" eliminado.' };
 }
 
 // ══════════════════════════════════════════════════════════════

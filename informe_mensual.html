@@ -482,7 +482,7 @@ async function apiFetch(action, params={}, { retries = 2, timeout = 35000 } = {}
     try {
       const r = await fetch(API_URL+'?'+qs, { signal: ctrl.signal });
       clearTimeout(timer);
-      return await r.json();
+      { const j = await r.json(); if (j && j.error === 'SESION_INVALIDA') { ['nk2_role','nk2_user','nk2_super','nk2_api_token'].forEach(k => localStorage.removeItem(k)); location.replace('login.html'); } return j; }
     } catch (e) {
       clearTimeout(timer);
       if (intento === retries) throw e;

@@ -170,7 +170,25 @@
   .modal-btns  { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .modal-btns .btn { margin: 0; }
 
+  /* ── USUARIOS (solo superadmin) ── */
+  .card-header.usr { background: #4a1a6a; }
+  .row-3 { display: grid; grid-template-columns: 1fr 1fr 150px auto; gap: 14px; align-items: end; }
+  input[type="password"], select {
+    width: 100%; padding: 9px 11px; font-size: 13px;
+    border: 1px solid var(--border); border-radius: var(--radius);
+    background: #fff; color: var(--text); font-family: 'IBM Plex Sans', sans-serif; outline: none;
+  }
+  .tag { display: inline-block; padding: 2px 9px; border-radius: 20px; font-size: 11px; font-weight: 600; font-family: 'IBM Plex Mono', monospace; }
+  .tag-ok   { background: var(--ing-light); color: var(--ing); }
+  .tag-off  { background: #eee; color: #777; }
+  .tag-warn { background: #fff4d6; color: #7a5500; }
+  .tag-super{ background: #4a1a6a; color: #fff; }
+  .btn-warn { background: #fff4d6; color: #7a5500; border-color: #f0c060; }
+  td.acc-usr { text-align: right; white-space: nowrap; }
+  tr.inactivo td { opacity: .55; }
+
   @media (max-width: 560px) {
+    .row-3 { grid-template-columns: 1fr; }
     .row-2 { grid-template-columns: 1fr; }
     .btns  { grid-template-columns: 1fr 1fr; }
   }
@@ -250,6 +268,56 @@
     </div>
   </div>
 
+  <!-- ═══ USUARIOS CON ACCESO (solo superadministrador) ═══ -->
+  <div class="card" id="card-usuarios" style="display:none">
+    <div class="card-header usr">
+      <span>🔐 Usuarios con acceso al sistema</span>
+      <span class="count-badge" id="usr-count">—</span>
+    </div>
+    <div class="card-body">
+      <div class="banner ok"    id="usr-ok"></div>
+      <div class="banner error" id="usr-err"></div>
+
+      <div class="row-3" style="margin-bottom:6px">
+        <div class="field">
+          <label>Usuario *</label>
+          <input type="text" id="u-nombre" placeholder="Ej: MariaP" maxlength="30" autocomplete="off">
+        </div>
+        <div class="field">
+          <label>Clave temporal *</label>
+          <input type="text" id="u-clave" placeholder="Mínimo 6 caracteres" maxlength="40" autocomplete="off">
+        </div>
+        <div class="field">
+          <label>Rol</label>
+          <select id="u-rol">
+            <option value="admin">Admin</option>
+            <option value="visor">Visor</option>
+          </select>
+        </div>
+        <button class="btn btn-ing" id="u-crear" onclick="crearUsuario()">➕ Crear</button>
+      </div>
+      <p style="font-size:12px;color:var(--muted);margin-bottom:14px">
+        La persona deberá cambiar la clave temporal la primera vez que ingrese.
+        Admin = formularios + informes · Visor = solo informes.
+      </p>
+    </div>
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Usuario</th>
+            <th>Rol</th>
+            <th>Estado</th>
+            <th style="text-align:right">Acciones</th>
+          </tr>
+        </thead>
+        <tbody id="usr-tbody">
+          <tr class="empty-row"><td colspan="4">Cargando usuarios...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
 </div><!-- /container -->
 
 <!-- ═══ MODAL CONFIRMACIÓN ELIMINACIÓN ═══ -->
@@ -277,7 +345,7 @@ async function apiFetch(action, params = {}, { retries = 2, timeout = 35000 } = 
     try {
       const r = await fetch(API_URL + '?' + qs, { signal: ctrl.signal });
       clearTimeout(timer);
-      return await r.json();
+      { const j = await r.json(); if (j && j.error === 'SESION_INVALIDA') { ['nk2_role','nk2_user','nk2_super','nk2_api_token'].forEach(k => localStorage.removeItem(k)); location.replace('login.html'); } return j; }
     } catch (e) {
       clearTimeout(timer);
       if (intento === retries) throw e;
@@ -472,6 +540,129 @@ function limpiarErrores() {
 function clearErr(inputId, errId) {
   document.getElementById(inputId).classList.remove('err');
   document.getElementById(errId).textContent = '';
+}
+
+// ════════════ USUARIOS CON ACCESO (solo superadmin) ════════════
+// La pantalla solo se muestra al superadmin; el servidor lo verifica con el token.
+let usuarios = [];
+const ES_SUPER = localStorage.getItem('nk2_super') === '1';
+if (ES_SUPER) {
+  document.getElementById('card-usuarios').style.display = '';
+  cargarUsuarios();
+}
+
+function usrBanner(tipo, msg) {
+  document.getElementById('usr-ok').classList.remove('show');
+  document.getElementById('usr-err').classList.remove('show');
+  const el = document.getElementById('usr-' + tipo);
+  el.textContent = msg;
+  el.classList.add('show');
+}
+
+async function cargarUsuarios() {
+  try {
+    const res = await apiFetch('getUsuarios');
+    if (res && res.ok) {
+      usuarios = res.usuarios;
+      renderUsuarios();
+    } else {
+      usrBanner('err', '⚠ ' + (res && res.error ? res.error : 'No se pudo cargar la lista de usuarios.'));
+    }
+  } catch (e) {
+    usrBanner('err', '⚠ Error de conexión al cargar los usuarios.');
+  }
+}
+
+function renderUsuarios() {
+  document.getElementById('usr-count').textContent =
+    usuarios.length + ' usuario' + (usuarios.length !== 1 ? 's' : '');
+  document.getElementById('usr-tbody').innerHTML = usuarios.map((u, i) => {
+    if (u.protegido) {
+      return `<tr>
+        <td><strong>${escHtml(u.usuario)}</strong></td>
+        <td><span class="tag tag-super">SUPERADMIN</span></td>
+        <td><span class="tag tag-ok">Activo</span></td>
+        <td class="acc-usr" style="color:var(--muted);font-size:12px">🔒 Protegido</td>
+      </tr>`;
+    }
+    const estado = !u.activo ? '<span class="tag tag-off">Desactivado</span>'
+                 : u.cambiar ? '<span class="tag tag-warn">Debe cambiar clave</span>'
+                 :             '<span class="tag tag-ok">Activo</span>';
+    return `<tr class="${u.activo ? '' : 'inactivo'}">
+      <td><strong>${escHtml(u.usuario)}</strong></td>
+      <td>
+        <select style="width:100px;padding:4px 6px" onchange="cambiarRol(${i}, this.value)">
+          <option value="admin"${u.rol === 'admin' ? ' selected' : ''}>Admin</option>
+          <option value="visor"${u.rol === 'visor' ? ' selected' : ''}>Visor</option>
+        </select>
+      </td>
+      <td>${estado}</td>
+      <td class="acc-usr">
+        <button class="btn-tbl btn-edit" onclick="resetClave(${i})">🔑 Clave</button>
+        <button class="btn-tbl btn-warn" onclick="alternarActivo(${i})">${u.activo ? '⏸ Desactivar' : '▶ Activar'}</button>
+        <button class="btn-tbl btn-row-del" onclick="borrarUsuario(${i})">🗑</button>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+async function accionUsuario(action, params, okMsg) {
+  try {
+    const res = await apiFetch(action, params);
+    if (res && res.ok) {
+      usrBanner('ok', res.mensaje || okMsg);
+      await cargarUsuarios();
+      return true;
+    }
+    usrBanner('err', '⚠ ' + (res && res.error ? res.error : 'No se pudo completar la acción.'));
+  } catch (e) {
+    usrBanner('err', '⚠ Error de conexión. Intenta de nuevo.');
+  }
+  await cargarUsuarios();
+  return false;
+}
+
+async function crearUsuario() {
+  const usuario  = document.getElementById('u-nombre').value.trim();
+  const password = document.getElementById('u-clave').value.trim();
+  const rol      = document.getElementById('u-rol').value;
+  if (!/^[A-Za-z0-9._-]{3,30}$/.test(usuario)) { usrBanner('err', '⚠ Usuario: de 3 a 30 caracteres (letras, números, punto o guion, sin espacios).'); return; }
+  if (password.length < 6)                     { usrBanner('err', '⚠ La clave temporal debe tener mínimo 6 caracteres.'); return; }
+  const btn = document.getElementById('u-crear');
+  btn.disabled = true;
+  const ok = await accionUsuario('saveUsuario', { usuario, password, rol }, 'Usuario creado.');
+  btn.disabled = false;
+  if (ok) {
+    document.getElementById('u-nombre').value = '';
+    document.getElementById('u-clave').value  = '';
+  }
+}
+
+function cambiarRol(i, rol) {
+  accionUsuario('updateUsuario', { usuario: usuarios[i].usuario, rol }, 'Rol actualizado.');
+}
+
+function alternarActivo(i) {
+  const u = usuarios[i];
+  const msg = u.activo
+    ? '¿Desactivar a "' + u.usuario + '"? No podrá ingresar hasta que lo actives de nuevo.'
+    : '¿Activar a "' + u.usuario + '"?';
+  if (!confirm(msg)) return;
+  accionUsuario('updateUsuario', { usuario: u.usuario, activo: u.activo ? 'NO' : 'SI' }, 'Estado actualizado.');
+}
+
+function resetClave(i) {
+  const u = usuarios[i];
+  const nueva = prompt('Nueva clave temporal para "' + u.usuario + '" (mínimo 6 caracteres).\nDeberá cambiarla al ingresar:');
+  if (nueva === null) return;
+  if (nueva.trim().length < 6) { usrBanner('err', '⚠ La clave temporal debe tener mínimo 6 caracteres.'); return; }
+  accionUsuario('updateUsuario', { usuario: u.usuario, nueva_password: nueva.trim() }, 'Clave restablecida.');
+}
+
+function borrarUsuario(i) {
+  const u = usuarios[i];
+  if (!confirm('¿Eliminar definitivamente a "' + u.usuario + '"?\nEsta acción no se puede deshacer. Si solo quieres quitarle el acceso, usa Desactivar.')) return;
+  accionUsuario('deleteUsuario', { usuario: u.usuario }, 'Usuario eliminado.');
 }
 
 // Cerrar modal al presionar Escape

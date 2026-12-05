@@ -191,7 +191,7 @@ else if (rolActual === 'residente') location.replace('mi_cuenta.html');
 
 // (la validación de credenciales ocurre en el servidor vía getToken)
 
-let pendingUser = null, pendingRole = null;
+let pendingUser = null, pendingRole = null, pendingSuper = false, pendingTemp = '';
 
 // ── Tabs ───────────────────────────────────────────────
 function switchTab(t) {
@@ -213,7 +213,7 @@ async function ingresarComite() {
   const usuario = userEl.value.trim();
   const clave   = passEl.value;
 
-  if (!COMITE_DEFAULTS[usuario] || !clave) { mostrarErrComite(); return; }
+  if (!usuario || !clave) { mostrarErrComite(); return; }
 
   btnEl.textContent = 'Verificando...';
   btnEl.classList.add('loading');
@@ -226,18 +226,20 @@ async function ingresarComite() {
       new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 20000))
     ]);
 
-    if (!res.ok) { mostrarErrComite(); return; }
+    if (!res.ok) { mostrarErrComite(res.error); return; }
 
     localStorage.setItem('nk2_api_token', res.token);
 
     if (res.needsChange) {
-      pendingUser = usuario;
-      pendingRole = res.role;
+      pendingUser  = usuario;
+      pendingRole  = res.role;
+      pendingSuper = !!res.superadmin;
+      pendingTemp  = clave.trim();
       mostrarPanelCambio();
       return;
     }
 
-    completarLogin(usuario, res.role);
+    completarLogin(usuario, res.role, !!res.superadmin);
   } catch(e) {
     const errEl = document.getElementById('err-comite');
     errEl.textContent = 'Servicio lento — intenta de nuevo en unos segundos.';
@@ -249,7 +251,8 @@ async function ingresarComite() {
   }
 }
 
-function mostrarErrComite() {
+function mostrarErrComite(msg) {
+  document.getElementById('err-comite').textContent = msg || 'Usuario o contraseña incorrectos.';
   document.getElementById('user-comite').classList.add('err');
   document.getElementById('pass').classList.add('err');
   document.getElementById('err-comite').classList.add('show');
@@ -286,7 +289,7 @@ async function guardarNuevaClave() {
   if (p1 !== p2) {
     errEl.textContent = 'Las contraseñas no coinciden.'; errEl.classList.add('show'); return;
   }
-  if (p1 === COMITE_DEFAULTS[pendingUser].pass) {
+  if (p1 === pendingTemp) {
     errEl.textContent = 'Elige una clave diferente a la temporal.'; errEl.classList.add('show'); return;
   }
 
@@ -299,7 +302,7 @@ async function guardarNuevaClave() {
     const res = await fetch(API_URL + '?' + qs).then(r => r.json());
     if (res.ok) {
       logAuditEvent(pendingUser, 'CAMBIO_CLAVE', 'Contraseña personal establecida');
-      completarLogin(pendingUser, pendingRole);
+      completarLogin(pendingUser, pendingRole, pendingSuper);
     } else {
       errEl.textContent = 'Error al guardar: ' + (res.error || 'intenta de nuevo.');
       errEl.classList.add('show');
@@ -315,7 +318,8 @@ async function guardarNuevaClave() {
 }
 
 // ── Completar login ────────────────────────────────────
-function completarLogin(usuario, rol) {
+function completarLogin(usuario, rol, superadmin) {
+  if (superadmin) localStorage.setItem('nk2_super', '1'); else localStorage.removeItem('nk2_super');
   localStorage.setItem('nk2_role', rol);
   localStorage.setItem('nk2_user', usuario);
   logAuditEvent(usuario, 'LOGIN', 'Ingreso al sistema');
