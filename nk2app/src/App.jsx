@@ -11,12 +11,14 @@ import InformeMensual from './pages/InformeMensual'
 import ReporteFiltro from './pages/ReporteFiltro'
 import MiCuenta from './pages/MiCuenta'
 import Personal from './pages/Personal'
+import Usuarios from './pages/Usuarios'
+import CambiarClave from './pages/CambiarClave'
 import ProtectedRoute from './components/ProtectedRoute'
 import AppLayout from './components/AppLayout'
 
-function LayoutRoute({ children, adminOnly }) {
+function LayoutRoute({ children, adminOnly, superAdminOnly }) {
   return (
-    <ProtectedRoute adminOnly={adminOnly}>
+    <ProtectedRoute adminOnly={adminOnly} superAdminOnly={superAdminOnly}>
       <AppLayout>{children}</AppLayout>
     </ProtectedRoute>
   )
@@ -50,6 +52,12 @@ export default function App() {
           } />
           <Route path="/personal" element={
             <LayoutRoute adminOnly><Personal /></LayoutRoute>
+          } />
+          <Route path="/usuarios" element={
+            <LayoutRoute superAdminOnly><Usuarios /></LayoutRoute>
+          } />
+          <Route path="/cambiar-clave" element={
+            <LayoutRoute><CambiarClave /></LayoutRoute>
           } />
           <Route path="/morosos" element={
             <LayoutRoute><Morosos /></LayoutRoute>

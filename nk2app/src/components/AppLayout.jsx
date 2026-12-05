@@ -1,6 +1,6 @@
 import { useNavigate, useLocation, Link } from 'react-router-dom'
 import { Typography } from 'antd'
-import { logout, isAdmin } from '../services/auth'
+import { logout, isAdmin, isSuperAdmin } from '../services/auth'
 
 const { Text } = Typography
 
@@ -17,6 +17,8 @@ const NAV = [
   { to: '/personal',    label: '👤 Personal',          color: '#5a3a7a', adminOnly: true  },
   { to: '/informe-mensual', label: '📄 Informe general', color: '#2c5f8a', adminOnly: false },
   { to: '/reporte',      label: '📋 Rep. fechas',       color: '#5b3a8a', adminOnly: false },
+  { to: '/usuarios',     label: '🔐 Usuarios',          color: '#4a1a6a', adminOnly: true, superOnly: true },
+  { to: '/cambiar-clave', label: '🔑 Mi clave',         color: '#6b6b66', adminOnly: false },
 ]
 
 const btnBase = {
@@ -46,7 +48,8 @@ export default function AppLayout({ children }) {
     navigate('/login', { replace: true })
   }
 
-  const visibleNav = NAV.filter(n => !n.adminOnly || admin)
+  const superAdmin = isSuperAdmin()
+  const visibleNav = NAV.filter(n => (!n.adminOnly || admin) && (!n.superOnly || superAdmin))
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#323030' }}>

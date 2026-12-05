@@ -67,6 +67,12 @@ function admin_required(): array {
     return $p;
 }
 
+function superadmin_required(): array {
+    $p = auth_required();
+    if ($p['rol'] !== 'superadmin') json_error('Acceso denegado', 403);
+    return $p;
+}
+
 // â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 function json_ok(mixed $data) {
     echo json_encode(['ok' => true, 'data' => $data], JSON_UNESCAPED_UNICODE);
@@ -94,6 +100,13 @@ try {
         // Auth
         $uri === '/auth/login'  && $method === 'POST' => route_login(),
         $uri === '/auth/me'     && $method === 'GET'  => route_me(),
+        $uri === '/auth/change-password' && $method === 'PUT' => route_change_password(),
+
+        // Usuarios (solo superadmin)
+        $uri === '/usuarios'    && $method === 'GET'    => route_get_usuarios(),
+        $uri === '/usuarios'    && $method === 'POST'   => route_create_usuario(),
+        $uri === '/usuarios'    && $method === 'PUT'    => route_update_usuario(),
+        $uri === '/usuarios'    && $method === 'DELETE' => route_delete_usuario(),
 
         // Habitantes
         $uri === '/habitantes'  && $method === 'GET'    => route_get_habitantes(),
@@ -148,14 +161,21 @@ function route_login() {
 
     if (!$username || !$password) json_error('Usuario y contraseÃ±a requeridos');
 
-    $stmt = db()->prepare('SELECT id, username, password, rol FROM usuarios WHERE username = ? AND activo = 1');
-    $stmt->execute([$username]);
+    // Tolera que la columna must_change_password aun no exista (migracion pendiente)
+    try {
+        $stmt = db()->prepare('SELECT id, username, password, rol, must_change_password FROM usuarios WHERE username = ? AND activo = 1');
+        $stmt->execute([$username]);
+    } catch (PDOException $e) {
+        $stmt = db()->prepare('SELECT id, username, password, rol, 0 AS must_change_password FROM usuarios WHERE username = ? AND activo = 1');
+        $stmt->execute([$username]);
+    }
     $user = $stmt->fetch();
 
     if (!$user || !password_verify($password, $user['password'])) {
         json_error('Credenciales incorrectas', 401);
     }
 
+    $mustChange = (bool)$user['must_change_password'];
     $payload = [
         'sub' => $user['id'],
         'username' => $user['username'],
@@ -163,12 +183,109 @@ function route_login() {
         'iat'  => time(),
         'exp'  => time() + JWT_EXP,
     ];
-    json_ok(['token' => jwt_create($payload), 'rol' => $user['rol'], 'username' => $user['username']]);
+    json_ok([
+        'token'                => jwt_create($payload),
+        'rol'                  => $user['rol'],
+        'username'             => $user['username'],
+        'must_change_password' => $mustChange,
+    ]);
 }
 
 function route_me() {
     $p = auth_required();
     json_ok(['username' => $p['username'], 'rol' => $p['rol']]);
+}
+
+// Cambia la clave del usuario autenticado y quita la marca de cambio obligatorio
+function route_change_password() {
+    $p    = auth_required();
+    $b    = body();
+    $pass = $b['password'] ?? '';
+    if (strlen($pass) < 6) json_error('La contrasena debe tener al menos 6 caracteres');
+    // Los residentes usan interior+PIN y su "sub" es el interior, no un id de usuarios
+    if (!in_array($p['rol'] ?? '', ['admin', 'superadmin', 'visor'], true)) json_error('Esta sesion no permite cambiar la contrasena', 403);
+    $hash = password_hash($pass, PASSWORD_BCRYPT);
+    try {
+        db()->prepare('UPDATE usuarios SET password=?, must_change_password=0 WHERE id=?')->execute([$hash, (int)$p['sub']]);
+    } catch (PDOException $e) {
+        db()->prepare('UPDATE usuarios SET password=? WHERE id=?')->execute([$hash, (int)$p['sub']]);
+    }
+    json_ok(['mensaje' => 'Contrasena actualizada correctamente']);
+}
+
+// RUTAS - USUARIOS (solo superadmin)
+
+function route_get_usuarios() {
+    superadmin_required();
+    json_ok(db()->query('SELECT id, username, rol, activo, must_change_password FROM usuarios ORDER BY id')->fetchAll());
+}
+
+function route_create_usuario() {
+    superadmin_required();
+    $b        = body();
+    $username = trim($b['username'] ?? '');
+    $password = $b['password'] ?? '';
+    $rol      = $b['rol'] ?? 'visor';
+
+    if (!$username) json_error('Nombre de usuario requerido');
+    if (strlen($password) < 6) json_error('La contrasena temporal debe tener al menos 6 caracteres');
+    if (!in_array($rol, ['admin', 'visor'], true)) json_error('Rol invalido');
+
+    $chk = db()->prepare('SELECT id FROM usuarios WHERE username = ?');
+    $chk->execute([$username]);
+    if ($chk->fetch()) json_error('El usuario "' . $username . '" ya existe');
+
+    db()->prepare('INSERT INTO usuarios (username, password, rol, activo, must_change_password) VALUES (?,?,?,1,1)')
+        ->execute([$username, password_hash($password, PASSWORD_BCRYPT), $rol]);
+    json_ok(['mensaje' => 'Usuario "' . $username . '" creado. Debe cambiar su contrasena al primer inicio de sesion.']);
+}
+
+function route_update_usuario() {
+    $caller = superadmin_required();
+    $b      = body();
+    $id     = (int)($b['id'] ?? 0);
+    if (!$id) json_error('ID requerido');
+
+    $cur = db()->prepare('SELECT id, rol FROM usuarios WHERE id = ?');
+    $cur->execute([$id]);
+    $target = $cur->fetch();
+    if (!$target) json_error('Usuario no encontrado');
+
+    $esMio = $id === (int)$caller['sub'];
+    if ($esMio && array_key_exists('activo', $b) && !(bool)$b['activo']) json_error('No puedes desactivar tu propia cuenta');
+
+    $fields = [];
+    $params = [];
+    if (array_key_exists('rol', $b) && $b['rol'] !== $target['rol']) {
+        if ($target['rol'] === 'superadmin') json_error('No se puede cambiar el rol de un superadmin');
+        if (!in_array($b['rol'], ['admin', 'visor'], true)) json_error('Rol invalido');
+        $fields[] = 'rol=?';    $params[] = $b['rol'];
+    }
+    if (array_key_exists('activo', $b)) {
+        $fields[] = 'activo=?'; $params[] = (int)(bool)$b['activo'];
+    }
+    if (!empty($b['nueva_password'])) {
+        if (strlen($b['nueva_password']) < 6) json_error('La contrasena temporal debe tener al menos 6 caracteres');
+        $fields[] = 'password=?';             $params[] = password_hash($b['nueva_password'], PASSWORD_BCRYPT);
+        $fields[] = 'must_change_password=1';
+    }
+    if (!$fields) json_error('Nada que actualizar');
+
+    $params[] = $id;
+    db()->prepare('UPDATE usuarios SET ' . implode(',', $fields) . ' WHERE id=?')->execute($params);
+    json_ok(['mensaje' => 'Usuario actualizado correctamente']);
+}
+
+function route_delete_usuario() {
+    $caller = superadmin_required();
+    $b      = body();
+    $id     = (int)($b['id'] ?? 0);
+    if (!$id) json_error('ID requerido');
+    if ($id === (int)$caller['sub']) json_error('No puedes eliminar tu propia cuenta');
+    $stmt = db()->prepare('DELETE FROM usuarios WHERE id = ?');
+    $stmt->execute([$id]);
+    if ($stmt->rowCount() === 0) json_error('Usuario no encontrado');
+    json_ok(['mensaje' => 'Usuario eliminado correctamente']);
 }
 
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
@@ -368,6 +485,15 @@ function route_update_ingreso() {
     admin_required();
     $b = body();
     if (!isset($b['id'])) json_error('ID requerido');
+    // Solo valida duplicado si el N° de recibo cambia (puede haber duplicados historicos en otros registros)
+    $cur = db()->prepare('SELECT factura FROM bd_ingresos WHERE id = ?');
+    $cur->execute([(int)$b['id']]);
+    $actual = $cur->fetch();
+    if ($actual && (int)$actual['factura'] !== (int)$b['factura']) {
+        $chk = db()->prepare('SELECT id FROM bd_ingresos WHERE factura = ? AND id <> ?');
+        $chk->execute([(int)$b['factura'], (int)$b['id']]);
+        if ($chk->fetch()) json_error('DUPLICADO: El recibo ' . (int)$b['factura'] . ' ya existe en BD. Usa otro N° Recibo.');
+    }
     db()->prepare(
         'UPDATE bd_ingresos SET factura=?,fecha=?,interior=?,nombre=?,cod_admin=?,administrador=?,
          cod_concepto=?,concepto=?,vlr_admon=?,vlr_vehiculo=?,mes_pago=?,cantidad=?,total=?,observacion=?
@@ -419,6 +545,9 @@ function route_save_salida() {
     $b      = body();
     $total  = (float)($b['vlr_total'] ?? 0);
     $abono  = (float)($b['abono']     ?? 0);
+    $chk = db()->prepare('SELECT id FROM bd_salidas WHERE cod_registro = ?');
+    $chk->execute([$b['cod_registro']]);
+    if ($chk->fetch()) json_error('DUPLICADO: El registro ' . $b['cod_registro'] . ' ya existe en BD. Ajusta el N° de registro.');
     db()->prepare(
         'INSERT INTO bd_salidas (cod_registro,fecha,cod_admin,administrador,
          cod_concepto,concepto,vlr_total,abono,saldo,observacion)
@@ -439,6 +568,9 @@ function route_update_salida() {
     if (!isset($b['id'])) json_error('ID requerido');
     $total = (float)($b['vlr_total'] ?? 0);
     $abono = (float)($b['abono']     ?? 0);
+    $chk = db()->prepare('SELECT id FROM bd_salidas WHERE cod_registro = ? AND id <> ?');
+    $chk->execute([$b['cod_registro'], (int)$b['id']]);
+    if ($chk->fetch()) json_error('DUPLICADO: El registro ' . $b['cod_registro'] . ' ya existe en BD. Usa otro N° de registro.');
     db()->prepare(
         'UPDATE bd_salidas SET cod_registro=?,fecha=?,cod_admin=?,administrador=?,
          cod_concepto=?,concepto=?,vlr_total=?,abono=?,saldo=?,observacion=?
