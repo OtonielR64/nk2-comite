@@ -53,7 +53,7 @@ API_NK2.js             Copia del Apps Script (el real está pegado en el editor 
 - Roles de la API PHP: `admin` y `superadmin` escriben; `visor` y residentes solo consultan. Solo `superadmin` (OtonielR) gestiona usuarios.
 - **Gestión de usuarios (React, 2026-12-04):** pantalla `/usuarios` (`Usuarios.jsx`, solo superadmin) para crear, activar o desactivar, cambiar rol y poner clave temporal. Un usuario con clave temporal queda con `must_change_password=1` y `ProtectedRoute` lo envía a `/cambiar-clave` (`CambiarClave.jsx`) antes de usar la app. Rutas API: `PUT /auth/change-password` y `/usuarios` (GET/POST/PUT/DELETE). El cambio obligatorio se aplica solo en el navegador; el servidor no bloquea las demás rutas.
   - Portado desde la rama abandonada `dominio` (ver arriba), sin el bloqueo de formularios (`/locks`).
-  - **Requiere SQL previo:** `backend/migrate_usuarios_gestion.sql` (columna `must_change_password`, rol `superadmin`, y nombrar superadmin a OtonielR). Hasta que se ejecute, el login y el cambio de clave siguen funcionando, pero la pantalla Usuarios da error. Anotar aquí la fecha de ejecución: _pendiente_.
+  - **Base de datos (verificado 2026-12-04):** la tabla `usuarios` de producción ya tenía `must_change_password` y `rol` como `enum('superadmin','admin','visor','residente')`. El único paso pendiente es `UPDATE usuarios SET rol='superadmin' WHERE username='OtonielR'` (`backend/migrate_usuarios_gestion.sql`). Sin ese rol nadie ve la pantalla Usuarios. Fecha de ejecución: _pendiente_.
 - Saldo = `BASE_INGRESOS` (3 637 452,26) + total ingresos − saldo de salidas (constante en `index.php` y en `API_NK2.js`).
 
 ## Cómo trabajar en un equipo nuevo

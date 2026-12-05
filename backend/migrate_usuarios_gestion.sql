@@ -1,15 +1,11 @@
 -- Gestion de usuarios y cambio obligatorio de clave
--- Ejecutar UNA vez en phpMyAdmin (base de datos de produccion), ANTES de publicar el codigo nuevo.
--- Paso 0 (revision, no cambia nada): SHOW COLUMNS FROM usuarios;
---   Si ya existe must_change_password o el ENUM ya incluye 'superadmin', omitir esa linea.
+-- Estado verificado en produccion (2026-12-04, SHOW COLUMNS FROM usuarios):
+--   * la columna must_change_password YA EXISTE (tinyint(1) NOT NULL DEFAULT 0)
+--   * rol YA ES enum('superadmin','admin','visor','residente')
+-- Por eso NO hay que ejecutar ningun ALTER TABLE. No volver a ejecutar un MODIFY de rol
+-- sin incluir 'residente': lo quitaria de la lista.
 
--- 1) Marca de cambio obligatorio de clave (los usuarios actuales quedan en 0: no se les pide nada)
-ALTER TABLE `usuarios` ADD COLUMN `must_change_password` TINYINT(1) NOT NULL DEFAULT 0;
-
--- 2) Permitir el rol superadmin
-ALTER TABLE `usuarios` MODIFY COLUMN `rol` ENUM('admin','superadmin','visor') NOT NULL DEFAULT 'visor';
-
--- 3) Nombrar al superadmin (el unico que ve la pantalla "Usuarios")
+-- Unico paso pendiente: nombrar al superadmin (el unico que ve la pantalla "Usuarios")
 UPDATE `usuarios` SET `rol` = 'superadmin' WHERE `username` = 'OtonielR';
 
 -- Verificacion
