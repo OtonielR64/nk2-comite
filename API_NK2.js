@@ -5,13 +5,17 @@ function doPost(e) { return handleRequest(e); }
 
 function handleRequest(e) {
   const action = e.parameter.action;
-  let result;
+  let result, candado = null;
   try {
     const bloqueo = autorizar_(action, e.parameter);
     if (bloqueo) {
       return ContentService
         .createTextOutput(JSON.stringify(bloqueo))
         .setMimeType(ContentService.MimeType.JSON);
+    }
+    if (ACCIONES_ADMIN.indexOf(action) >= 0) {
+      candado = LockService.getScriptLock();   // una escritura a la vez
+      candado.waitLock(25000);
     }
     if      (action === 'getHabitantes')      result = getHabitantes();
     else if (action === 'getPersonal')        result = getPersonal();
@@ -41,12 +45,14 @@ function handleRequest(e) {
     else if (action === 'saveUsuario')        result = saveUsuario(e.parameter);
     else if (action === 'updateUsuario')      result = updateUsuario(e.parameter);
     else if (action === 'deleteUsuario')      result = deleteUsuario(e.parameter);
-    else if (action === 'logAudit')           result = { ok: true };
+    else if (action === 'logAudit')           result = logAudit(e.parameter);
     else if (action === 'setLock')            result = { ok: true, taken: false };
     else if (action === 'releaseLock')        result = { ok: true };
     else result = { error: 'Acción no reconocida' };
   } catch(err) {
-    result = { error: err.message };
+    result = { ok: false, error: err.message };
+  } finally {
+    if (candado) candado.releaseLock();
   }
   return ContentService
     .createTextOutput(JSON.stringify(result))
@@ -366,14 +372,35 @@ function esSuperadmin_(usuario) {
   return String(usuario).trim().toLowerCase() === SUPERADMIN.toLowerCase();
 }
 
+// ── Registro de actividad ──────────────────────────────────────
+// Hoja LOG_ACTIVIDAD: A=Fecha/Hora | B=Usuario | C=Acción | D=Detalle
+function logAudit(p) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName('LOG_ACTIVIDAD');
+  if (!sheet) {
+    sheet = ss.insertSheet('LOG_ACTIVIDAD');
+    sheet.appendRow(['Fecha/Hora', 'Usuario', 'Acción', 'Detalle']);
+  }
+  const s = sesion_(p.token);
+  const usuario = s ? s.usuario : String(p.usuario || '?').slice(0, 60);
+  sheet.appendRow([
+    Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd HH:mm:ss'),
+    usuario,
+    String(p.accion  || '').slice(0, 60),
+    String(p.detalle || '').slice(0, 500)
+  ]);
+  return { ok: true };
+}
+
 // ── Control de acceso por acción ───────────────────────────────
 // Sin token válido no se ejecuta nada, salvo los inicios de sesión.
 const ACCIONES_PUBLICAS = ['getToken', 'getResidenteAuth', 'logAudit', 'setLock', 'releaseLock'];
 const ACCIONES_LECTURA  = ['getHabitantes', 'getPersonal', 'getTotales', 'getIngresos',
                            'getSalidas', 'getAbonos', 'getNextRecibo', 'getNextRegistro'];
-const ACCIONES_ADMIN    = ['saveIngreso', 'saveSalida', 'updateIngreso', 'updateSalida', 'deleteRow',
-                           'regularizarMonedas', 'saveAbono', 'saveHabitante', 'deleteHabitante',
-                           'savePersonal', 'updatePersonal', 'deletePersonal'];
+const ACCIONES_ADMIN    = ['saveIngreso', 'saveSalida', 'updateIngreso', 'updateSalida',
+                           'saveAbono', 'saveHabitante', 'savePersonal', 'updatePersonal',
+                           'deleteRow', 'deleteHabitante', 'deletePersonal', 'regularizarMonedas'];
+// Los admin trabajan y corrigen como siempre; cada cambio y borrado queda en NK2_ESPEJO.
 // saveAdminPassword y las acciones de usuarios validan su propio token.
 // getResidenteData: solo con sesión de residente y solo su interior.
 
@@ -391,6 +418,7 @@ function autorizar_(action, p) {
     return null;
   }
   if (s.role === 'residente') return { ok: false, error: 'Acceso no permitido.' };
+  p._usuario = s.usuario;               // quién hace el cambio (lo pone el servidor)
 
   if (ACCIONES_LECTURA.indexOf(action) >= 0) return null;
   if (ACCIONES_ADMIN.indexOf(action) >= 0) {
@@ -429,7 +457,11 @@ function getTokenInterno_(usuario, password) {
 
   if (usuario === SUPERADMIN) {
     const stored = claveConfigAdmin_(usuario);
-    if (password !== (stored || COMITE_DEFAULTS[SUPERADMIN].pass)) return { ok: false };
+    const cifrada = !!stored && stored.indexOf('sha256:') === 0;
+    const coincide = cifrada ? stored === 'sha256:' + hashClave_(password)
+                             : password === (stored || COMITE_DEFAULTS[SUPERADMIN].pass);
+    if (!coincide) return { ok: false };
+    if (stored && !cifrada) guardarClaveSuper_(password);   // deja de estar legible en la hoja
     role = 'admin'; needsChange = !stored; superadmin = true;
   } else {
     const f = buscarUsuario_(hojaUsuarios_(), usuario, true);
@@ -458,8 +490,6 @@ function saveAdminPassword(p) {
   if (!s || s.usuario !== usuario)
     return { ok: false, error: 'Sesión no válida. Vuelve a iniciar sesión.' };
 
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-
   if (usuario !== SUPERADMIN) {
     const sheet = hojaUsuarios_();
     const lock  = LockService.getScriptLock();
@@ -476,7 +506,15 @@ function saveAdminPassword(p) {
     return { ok: true };
   }
 
-  // Superadmin: CONFIG_ADMIN, como siempre
+  guardarClaveSuper_(password);
+  return { ok: true };
+}
+
+// Superadmin: CONFIG_ADMIN, guardada como hash
+function guardarClaveSuper_(password) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const usuario = SUPERADMIN;
+  const guardada = 'sha256:' + hashClave_(password);
   let sheet = ss.getSheetByName('CONFIG_ADMIN');
   if (!sheet) {
     sheet = ss.insertSheet('CONFIG_ADMIN');
@@ -486,13 +524,12 @@ function saveAdminPassword(p) {
   const data  = sheet.getDataRange().getValues();
   for (let i = 1; i < data.length; i++) {
     if (String(data[i][0]).trim() === usuario) {
-      sheet.getRange(i + 1, 2).setValue(password);
+      sheet.getRange(i + 1, 2).setValue(guardada);
       sheet.getRange(i + 1, 3).setValue(ahora);
-      return { ok: true };
+      return;
     }
   }
-  sheet.appendRow([usuario, password, ahora]);
-  return { ok: true };
+  sheet.appendRow([usuario, guardada, ahora]);
 }
 
 // ── Gestión de usuarios (solo superadmin) ──────────────────────
@@ -600,10 +637,11 @@ function deleteUsuario(p) {
 function getNextRecibo() {
   const sheet   = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BD_INGRESOS');
   const lastRow = sheet.getLastRow();
-  if (lastRow <= 1) return { next: 10815 };
-  const vals = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+  const vals = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, 1).getValues() : [];
   const nums = vals.map(r => parseInt(r[0])).filter(n => !isNaN(n));
-  return { next: nums.length ? Math.max(...nums) + 1 : 10815 };
+  const usado = parseInt(PropertiesService.getScriptProperties().getProperty('ULTIMO_RECIBO') || '0', 10);
+  const max = Math.max(usado, ...nums);
+  return { next: max > 0 ? max + 1 : 10815 };
 }
 
 function getNextRegistro() {
@@ -643,28 +681,33 @@ function getTotales() {
 }
 
 function saveIngreso(p) {
-  invalidarCache_();
-  SpreadsheetApp.getActiveSpreadsheet()
-    .getSheetByName('BD_INGRESOS').appendRow([
+  const esp   = intentarEspejo_(abrirEspejo_);
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BD_INGRESOS');
+  sheet.appendRow([
       p.factura, p.fecha, p.interior, p.nombre,
       p.cod_admin, p.administrador, p.cod_concepto, p.concepto,
       parseFloat(p.vlr_admon)||0, parseFloat(p.vlr_vehiculo)||0,
       p.mes_pago, parseInt(p.cantidad)||1,
       parseFloat(p.total)||0, p.observacion
     ]);
+  invalidarCache_();
+  recordarRecibo_(p.factura);
+  if (esp) intentarEspejo_(() => registrar_(esp, p._usuario, 'CREAR', 'BD_INGRESOS', null, leerFila_('BD_INGRESOS', sheet.getLastRow())));
   return { ok: true, mensaje: 'Ingreso guardado correctamente' };
 }
 
 function saveSalida(p) {
-  invalidarCache_();
+  const esp   = intentarEspejo_(abrirEspejo_);
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BD_SALIDAS');
   const total = parseFloat(p.vlr_total)||0;
   const abono = parseFloat(p.abono)||0;
-  SpreadsheetApp.getActiveSpreadsheet()
-    .getSheetByName('BD_SALIDAS').appendRow([
+  sheet.appendRow([
       p.cod_registro, p.fecha, p.cod_admin, p.administrador,
       p.cod_concepto, p.concepto,
       total, abono, total - abono, p.observacion
     ]);
+  invalidarCache_();
+  if (esp) intentarEspejo_(() => registrar_(esp, p._usuario, 'CREAR', 'BD_SALIDAS', null, leerFila_('BD_SALIDAS', sheet.getLastRow())));
   return { ok: true, mensaje: 'Salida guardada correctamente' };
 }
 
@@ -728,10 +771,21 @@ function getSalidas() {
   return result;
 }
 
+const MSG_FILA = 'La lista cambió o está desactualizada. Recargue la página (Ctrl+F5) e intente de nuevo. No se modificó nada.';
+
+// Evita escribir o borrar sobre un registro distinto al elegido.
+function filaCorrecta_(sheet, row, numero) {
+  return !isNaN(row) && row >= 2 && row <= sheet.getLastRow()
+    && String(numero || '').trim() !== ''
+    && String(sheet.getRange(row, 1).getValue()).trim() === String(numero).trim();
+}
+
 function updateIngreso(p) {
-  invalidarCache_();
   const sheet  = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BD_INGRESOS');
   const row    = parseInt(p.rowIndex);
+  if (!filaCorrecta_(sheet, row, p.claveAnterior)) return { ok: false, error: MSG_FILA };
+  const esp    = abrirEspejo_();
+  const antes  = leerFila_('BD_INGRESOS', row);
   const values = [
     p.factura, p.fecha, p.interior, p.nombre,
     p.cod_admin||'', p.administrador||'', p.cod_concepto, p.concepto,
@@ -740,13 +794,17 @@ function updateIngreso(p) {
     parseFloat(p.total)||0, p.observacion
   ];
   sheet.getRange(row, 1, 1, values.length).setValues([values]);
+  invalidarCache_();
+  registrar_(esp, p._usuario, 'EDITAR', 'BD_INGRESOS', antes, leerFila_('BD_INGRESOS', row));
   return { ok: true, mensaje: 'Ingreso actualizado correctamente' };
 }
 
 function updateSalida(p) {
-  invalidarCache_();
   const sheet  = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('BD_SALIDAS');
   const row    = parseInt(p.rowIndex);
+  if (!filaCorrecta_(sheet, row, p.claveAnterior)) return { ok: false, error: MSG_FILA };
+  const esp    = abrirEspejo_();
+  const antes  = leerFila_('BD_SALIDAS', row);
   const total  = parseFloat(p.vlr_total)||0;
   const abono  = parseFloat(p.abono)||0;
   const values = [
@@ -755,19 +813,23 @@ function updateSalida(p) {
     total, abono, total - abono, p.observacion
   ];
   sheet.getRange(row, 1, 1, values.length).setValues([values]);
+  invalidarCache_();
+  registrar_(esp, p._usuario, 'EDITAR', 'BD_SALIDAS', antes, leerFila_('BD_SALIDAS', row));
   return { ok: true, mensaje: 'Salida actualizada correctamente' };
 }
 
 function deleteRow(p) {
-  invalidarCache_();
+  if (p.sheet !== 'BD_INGRESOS' && p.sheet !== 'BD_SALIDAS')
+    return { ok: false, error: 'Hoja no permitida.' };
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(p.sheet);
-  if (!sheet) return { ok: false, error: 'Hoja no encontrada: ' + p.sheet };
   const rowIndex = parseInt(p.rowIndex);
-  const lastRow  = sheet.getLastRow();
-  if (isNaN(rowIndex) || rowIndex < 2 || rowIndex > lastRow) {
-    return { ok: false, error: 'Fila inválida: ' + p.rowIndex + ' (rango 2-' + lastRow + ')' };
-  }
+  if (!filaCorrecta_(sheet, rowIndex, p.clave)) return { ok: false, error: MSG_FILA };
+  const esp   = abrirEspejo_();
+  const antes = leerFila_(p.sheet, rowIndex);
+  if (p.sheet === 'BD_INGRESOS') recordarRecibo_(p.clave);
+  registrar_(esp, p._usuario, 'ELIMINAR', p.sheet, antes, null);
   sheet.deleteRow(rowIndex);
+  invalidarCache_();
   return { ok: true, mensaje: 'Registro eliminado correctamente' };
 }
 
@@ -864,6 +926,8 @@ function saveAbono(p) {
     return { error: 'No se encontró el registro "' + p.cod_registro + '" en BD_SALIDAS.' };
   }
 
+  var esp           = intentarEspejo_(abrirEspejo_);
+  var antesSal      = leerFila_('BD_SALIDAS', rowSal);
   var vlrTotal      = parseFloat(shSal.getRange(rowSal, 7).getValue()) || 0;
   var abonadoActual = parseFloat(shSal.getRange(rowSal, 8).getValue()) || 0;
   var nuevoAbono    = parseFloat(p.vlr_abono) || 0;
@@ -885,9 +949,184 @@ function saveAbono(p) {
     p.cod_registro, p.fecha, p.administrador, p.concepto,
     vlrTotal, nuevoAbono, nuevoSaldo, p.observacion
   ]);
+  invalidarCache_();
+  if (esp) intentarEspejo_(function() {
+    registrar_(esp, p._usuario, 'EDITAR', 'BD_SALIDAS', antesSal, leerFila_('BD_SALIDAS', rowSal));
+    registrar_(esp, p._usuario, 'CREAR', 'BD_ABONOS', null, leerFila_('BD_ABONOS', shAb.getLastRow()));
+  });
 
   return {
     ok:      true,
     mensaje: 'Abono de ' + nuevoAbono.toLocaleString() + ' registrado. Saldo pendiente: ' + nuevoSaldo.toLocaleString() + '.'
   };
+}
+
+// ══════════════════════════════════════════════════════════════
+//  ESPEJO E INTEGRIDAD
+//  Archivo aparte "NK2_ESPEJO", propiedad del superadmin. NO compartirlo.
+//    HISTORIAL       cada alta, cambio y borrado hecho desde la aplicación
+//    ESPEJO_BD_*     cómo debería estar cada tabla
+//    INFORME         resultado de verificarIntegridad()
+//  Desde el editor de Apps Script:
+//    configurarEspejo()     una sola vez (crea el archivo y la revisión diaria)
+//    verificarIntegridad()  compara ahora
+//    actualizarLineaBase()  acepta el estado actual (después de revisar)
+// ══════════════════════════════════════════════════════════════
+
+const TABLAS_ESPEJO = { BD_INGRESOS: 15, BD_SALIDAS: 10, BD_ABONOS: 8 };
+
+function normFila_(r) {
+  const v = r.map(c => c instanceof Date
+    ? Utilities.formatDate(c, 'America/Bogota', 'yyyy-MM-dd') : String(c));
+  while (v.length && v[v.length - 1] === '') v.pop();
+  return JSON.stringify(v);
+}
+
+function leerFila_(hoja, fila) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(hoja);
+  return normFila_(sheet.getRange(fila, 1, 1, TABLAS_ESPEJO[hoja]).getValues()[0]);
+}
+
+function filasDe_(hoja) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(hoja);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  return sheet.getRange(2, 1, sheet.getLastRow() - 1, TABLAS_ESPEJO[hoja]).getValues()
+    .filter(r => r[0] !== '').map(normFila_);
+}
+
+function hojaEn_(ss, nombre, encabezado) {
+  let sh = ss.getSheetByName(nombre);
+  if (!sh) { sh = ss.insertSheet(nombre); sh.appendRow(encabezado); }
+  return sh;
+}
+
+function copiarLineaBase_(esp) {
+  Object.keys(TABLAS_ESPEJO).forEach(hoja => {
+    const sh = hojaEn_(esp, 'ESPEJO_' + hoja, ['Fila']);
+    sh.clearContents();
+    const filas = [['Fila']].concat(filasDe_(hoja).map(f => [f]));
+    sh.getRange(1, 1, filas.length, 1).setValues(filas);
+  });
+}
+
+// Abre el espejo; si nunca se creó, lo crea con el estado actual.
+// Si el archivo fue borrado NO se recrea solo: daría por bueno lo que haya.
+function abrirEspejo_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('ESPEJO_ID');
+  if (id) return SpreadsheetApp.openById(id);
+  const esp = SpreadsheetApp.create('NK2_ESPEJO (solo superadmin)');
+  hojaEn_(esp, 'HISTORIAL', ['Fecha/Hora', 'Usuario', 'Operación', 'Hoja', 'Número', 'Antes', 'Después']);
+  copiarLineaBase_(esp);
+  props.setProperty('ESPEJO_ID', esp.getId());
+  return esp;
+}
+
+function registrar_(esp, usuario, operacion, hoja, antes, despues) {
+  const numero = JSON.parse(antes || despues)[0];
+  hojaEn_(esp, 'HISTORIAL', []).appendRow([
+    Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd HH:mm:ss'),
+    usuario || '?', operacion, hoja, numero, antes || '', despues || ''
+  ]);
+  const sh = hojaEn_(esp, 'ESPEJO_' + hoja, ['Fila']);
+  let fila = 0;
+  if (antes) {
+    const v = sh.getDataRange().getValues();
+    for (let i = 1; i < v.length; i++) if (v[i][0] === antes) { fila = i + 1; break; }
+  }
+  if (fila && despues)      sh.getRange(fila, 1).setValue(despues);
+  else if (fila)            sh.deleteRow(fila);
+  else if (despues)         sh.appendRow([despues]);
+}
+
+// Para las altas: un fallo del espejo no debe impedir guardar
+// (la fila aparecerá como "no registrada" en el informe).
+function intentarEspejo_(fn) {
+  try { return fn(); } catch (e) { console.error('Espejo: ' + e.message); return null; }
+}
+
+function configurarEspejo() {
+  abrirEspejo_();
+  const ya = ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'verificarIntegridad');
+  if (!ya) ScriptApp.newTrigger('verificarIntegridad').timeBased().everyDays(1).atHour(6).create();
+  verificarIntegridad();
+}
+
+function actualizarLineaBase() {
+  copiarLineaBase_(abrirEspejo_());
+}
+
+function verificarIntegridad() {
+  const esp = abrirEspejo_();
+  const informe = [];
+  let diferencias = 0;
+
+  Object.keys(TABLAS_ESPEJO).forEach(hoja => {
+    const sh = esp.getSheetByName('ESPEJO_' + hoja);
+    const esperado = sh.getDataRange().getValues().slice(1).map(r => r[0]).filter(String);
+    const cuenta = {};
+    esperado.forEach(f => { cuenta[f] = (cuenta[f] || 0) + 1; });
+    const sobran = [];
+    filasDe_(hoja).forEach(f => { if (cuenta[f] > 0) cuenta[f]--; else sobran.push(f); });
+    Object.keys(cuenta).forEach(f => {
+      for (let i = 0; i < cuenta[f]; i++) {
+        informe.push(['FALTA (borrada o cambiada por fuera)', hoja, JSON.parse(f)[0], f]);
+        diferencias++;
+      }
+    });
+    sobran.forEach(f => {
+      informe.push(['NO REGISTRADA (agregada o cambiada por fuera)', hoja, JSON.parse(f)[0], f]);
+      diferencias++;
+    });
+  });
+
+  // Consecutivo de recibos: saltos y repetidos
+  const porNumero = {};
+  filasDe_('BD_INGRESOS').forEach(f => {
+    const n = parseInt(JSON.parse(f)[0], 10);
+    if (!isNaN(n)) (porNumero[n] = porNumero[n] || []).push(f);
+  });
+  const borrados = {};
+  esp.getSheetByName('HISTORIAL').getDataRange().getValues().slice(1).forEach(r => {
+    if (r[2] === 'ELIMINAR' && r[3] === 'BD_INGRESOS') borrados[r[4]] = r[1] + ' el ' + r[0];
+  });
+  const nums = Object.keys(porNumero).map(Number).sort((a, b) => a - b);
+  for (let i = 0; i < nums.length; i++) {
+    if (porNumero[nums[i]].length > 1)
+      porNumero[nums[i]].forEach(f => informe.push(['RECIBO REPETIDO', 'BD_INGRESOS', nums[i], f]));
+    for (let n = nums[i] + 1; n < nums[i + 1] && n <= nums[i] + 500; n++)
+      informe.push(['RECIBO FALTANTE', 'BD_INGRESOS', n,
+        borrados[n] ? 'Eliminado desde la app por ' + borrados[n] : 'Sin registro de eliminación']);
+  }
+
+  const sh = hojaEn_(esp, 'INFORME', ['Tipo']);
+  sh.clearContents();
+  const salida = [['Tipo', 'Hoja', 'Número', 'Contenido']].concat(informe);
+  sh.getRange(1, 1, salida.length, 4).setValues(salida);
+
+  // Ediciones y borrados hechos desde la aplicación en las últimas 24 horas
+  const desde = Utilities.formatDate(new Date(Date.now() - 86400000), 'America/Bogota', 'yyyy-MM-dd HH:mm:ss');
+  const recientes = esp.getSheetByName('HISTORIAL').getDataRange().getValues().slice(1)
+    .filter(r => (r[2] === 'EDITAR' || r[2] === 'ELIMINAR') && fechaTexto_(r[0]) >= desde)
+    .map(r => fechaTexto_(r[0]) + '  ' + r[1] + '  ' + r[2] + '  ' + r[3] + ' ' + r[4]);
+
+  if (diferencias || recientes.length) {
+    MailApp.sendEmail(Session.getEffectiveUser().getEmail(),
+      'NK2: ' + recientes.length + ' edición(es)/borrado(s), ' + diferencias + ' cambio(s) por fuera',
+      recientes.join('\n') + '\n\nDetalle (HISTORIAL e INFORME): ' + esp.getUrl());
+  }
+  return { diferencias, lineas: informe.length };
+}
+
+// Sheets puede convertir el texto de la fecha en fecha
+function fechaTexto_(v) {
+  return v instanceof Date ? Utilities.formatDate(v, 'America/Bogota', 'yyyy-MM-dd HH:mm:ss') : String(v);
+}
+
+// El consecutivo no se reutiliza aunque se borre el último recibo.
+function recordarRecibo_(n) {
+  const props = PropertiesService.getScriptProperties();
+  const actual = parseInt(props.getProperty('ULTIMO_RECIBO') || '0', 10);
+  n = parseInt(n, 10);
+  if (!isNaN(n) && n > actual) props.setProperty('ULTIMO_RECIBO', String(n));
 }

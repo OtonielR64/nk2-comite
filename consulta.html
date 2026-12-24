@@ -958,7 +958,8 @@ async function guardarEdicionIng() {
   const v = parseFloat(document.getElementById('edit-i-vehiculo').value)||0;
   const c = parseInt(document.getElementById('edit-i-cantidad').value)||1;
   const params = {
-    rowIndex: i + 2,
+    rowIndex: datosIng[i][14],          // fila real en la hoja (la lista está reordenada)
+    claveAnterior: datosIng[i][0],
     factura: document.getElementById('edit-i-recibo').value,
     fecha: document.getElementById('edit-i-fecha').value,
     interior: document.getElementById('edit-i-interior').value,
@@ -999,7 +1000,8 @@ async function guardarEdicionSal() {
   const total = parseFloat(document.getElementById('edit-s-total').value)||0;
   const abono = parseFloat(document.getElementById('edit-s-abono').value)||0;
   const params = {
-    rowIndex: i + 2,
+    rowIndex: datosSal[i][10],
+    claveAnterior: datosSal[i][0],
     cod_registro: document.getElementById('edit-s-cod').value,
     fecha: document.getElementById('edit-s-fecha').value,
     administrador: document.getElementById('edit-s-admin').value,
@@ -1049,20 +1051,10 @@ async function confirmarEliminar() {
 
   cerrarConfirm();
   try {
-    const res = await apiFetch('deleteRow', { sheet: tipo === 'ing' ? 'BD_INGRESOS' : 'BD_SALIDAS', rowIndex }, { retries: 0, timeout: 60000 });
+    const res = await apiFetch('deleteRow', { sheet: tipo === 'ing' ? 'BD_INGRESOS' : 'BD_SALIDAS', rowIndex, clave: (tipo === 'ing' ? datosIng : datosSal)[i][0] }, { retries: 0, timeout: 60000 });
     if(res.ok){
       logAuditEvent(localStorage.getItem('nk2_user')||'?', 'ELIMINAR', detalle);
-      if (tipo === 'ing') {
-        datosIng.splice(i, 1);
-        dupIng = detectarDups(datosIng);
-        mostrarBannerDups('ing', dupIng);
-        renderIngresos(datosIng);
-      } else {
-        datosSal.splice(i, 1);
-        dupSal = detectarDups(datosSal);
-        mostrarBannerDups('sal', dupSal);
-        renderSalidas(datosSal);
-      }
+      await cargarTodo();   // al borrar, las filas de abajo cambian de posición
     } else {
       alert('Error al eliminar: ' + (res.error || 'respuesta inesperada del servidor'));
     }
